@@ -482,75 +482,7 @@ if not df_atp_view.empty:
 
 
 # ==============================================================================
-# GRAFIK RINGKAS DARI 3 SHEET
-# ==============================================================================
-st.divider()
-st.subheader("Ringkasan Grafik")
-
-g1, g2, g3 = st.columns(3)
-
-with g1:
-    st.caption("Log per Status Validasi (Log_Daily_Activity)")
-    if not df_log_view.empty and "Status_Validasi" in df_log_view.columns:
-        s_cnt = df_log_view["Status_Validasi"].value_counts().reset_index()
-        s_cnt.columns = ["Status", "Jumlah"]
-        fig1 = px.bar(
-            s_cnt,
-            x="Jumlah",
-            y="Status",
-            orientation="h",
-            color="Status",
-            color_discrete_sequence=["#005A9C", "#1B365D", "#16a34a", "#dc2626", "#f59e0b"],
-        )
-        fig1.update_layout(height=210, showlegend=False, margin=dict(l=5, r=5, t=5, b=5), plot_bgcolor="white")
-        st.plotly_chart(fig1, use_container_width=True, config={"staticPlot": True, "displayModeBar": False})
-    else:
-        st.info("Belum ada data grafik log.")
-
-with g2:
-    st.caption("Site per Audit Verdict (Master_Validasi_Site)")
-    if not df_master_view.empty and "Audit_Verdict_Group" in df_master_view.columns:
-        v_cnt = df_master_view["Audit_Verdict_Group"].value_counts().reset_index()
-        v_cnt.columns = ["Verdict", "Jumlah"]
-        fig2 = px.bar(
-            v_cnt,
-            x="Jumlah",
-            y="Verdict",
-            orientation="h",
-            color="Verdict",
-            color_discrete_sequence=["#16a34a", "#dc2626", "#64748b", "#005A9C"],
-        )
-        fig2.update_layout(height=210, showlegend=False, margin=dict(l=5, r=5, t=5, b=5), plot_bgcolor="white")
-        st.plotly_chart(fig2, use_container_width=True, config={"staticPlot": True, "displayModeBar": False})
-    else:
-        st.info("Belum ada data grafik master.")
-
-with g3:
-    st.caption("Tren Event ATP per Tanggal (Log_ATP_History)")
-    if not df_atp_view.empty and "_event_date" in df_atp_view.columns and "Event_Type" in df_atp_view.columns:
-        tr = (
-            df_atp_view.dropna(subset=["_event_date"])
-            .assign(Tanggal=lambda d: d["_event_date"].dt.strftime("%Y-%m-%d"))
-            .groupby(["Tanggal", "Event_Type"], as_index=False)
-            .size()
-        )
-        fig3 = px.line(
-            tr,
-            x="Tanggal",
-            y="size",
-            color="Event_Type",
-            markers=True,
-            color_discrete_sequence=["#16a34a", "#005A9C", "#dc2626", "#f59e0b"],
-            labels={"size": "Jumlah"},
-        )
-        fig3.update_layout(height=210, margin=dict(l=5, r=5, t=5, b=5), plot_bgcolor="white")
-        st.plotly_chart(fig3, use_container_width=True, config={"staticPlot": True, "displayModeBar": False})
-    else:
-        st.info("Belum ada data grafik ATP.")
-
-
-# ==============================================================================
-# TOMBOL PILIHAN TABEL (1 TABEL AKTIF BIAR HEMAT SCROLL)
+# TOMBOL PILIHAN TAB (GRAFIK BAR & TABEL NYATU PER SHEET)
 # ==============================================================================
 st.divider()
 
@@ -594,14 +526,69 @@ with sw4:
         label_visibility="collapsed",
     )
 
-# --- TAMPILKAN TABEL SESUAI TOMBOL YANG DIPILIH ---
+# --- 1. TAB LOG AKTIVITAS (Log_Daily_Activity) ---
 if st.session_state["active_tab"] == "log":
-    st.subheader("Log Aktivitas Terbaru (SA Tower & SA Ground)")
+    st.subheader(f"Log Aktivitas Terbaru ({TAB_LOG})")
+
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Total Record Terbaru", len(df_log_view))
     m2.metric("Total Site Unik", df_log_view["Site_ID"].nunique() if not df_log_view.empty else 0)
     m3.metric("SA Tower", int((df_log_view["Item_Kategori"] == "SA Tower").sum()) if not df_log_view.empty else 0)
     m4.metric("SA Ground", int((df_log_view["Item_Kategori"] == "SA Ground").sum()) if not df_log_view.empty else 0)
+
+    c_g1, c_g2 = st.columns(2)
+    with c_g1:
+        st.caption(f"Log per Status Validasi ({TAB_LOG})")
+        if not df_log_view.empty and "Status_Validasi" in df_log_view.columns:
+            s_cnt = df_log_view["Status_Validasi"].value_counts().reset_index()
+            s_cnt.columns = ["Status", "Jumlah"]
+            fig_log_1 = px.bar(
+                s_cnt,
+                x="Jumlah",
+                y="Status",
+                orientation="h",
+                color="Status",
+                color_discrete_sequence=["#005A9C", "#1B365D", "#16a34a", "#dc2626", "#f59e0b"],
+            )
+            fig_log_1.update_layout(
+                height=190,
+                showlegend=False,
+                margin=dict(l=5, r=10, t=5, b=5),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(
+                fig_log_1,
+                use_container_width=True,
+                config={"staticPlot": True, "displayModeBar": False},
+            )
+        else:
+            st.info("Belum ada data status validasi.")
+
+    with c_g2:
+        st.caption(f"Log per Item Validasi ({TAB_LOG})")
+        if not df_log_view.empty and "Item_Kategori" in df_log_view.columns:
+            i_cnt = df_log_view["Item_Kategori"].value_counts().reset_index()
+            i_cnt.columns = ["Item", "Jumlah"]
+            fig_log_2 = px.bar(
+                i_cnt,
+                x="Item",
+                y="Jumlah",
+                color="Item",
+                color_discrete_sequence=["#1B365D", "#1E73BE", "#005A9C"],
+            )
+            fig_log_2.update_layout(
+                height=190,
+                showlegend=False,
+                margin=dict(l=5, r=10, t=5, b=5),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(
+                fig_log_2,
+                use_container_width=True,
+                config={"staticPlot": True, "displayModeBar": False},
+            )
+        else:
+            st.info("Belum ada data item validasi.")
 
     render_styled_table(
         df_log_view,
@@ -623,8 +610,10 @@ if st.session_state["active_tab"] == "log":
         max_rows=limit_rows,
     )
 
+# --- 2. TAB MASTER VALIDASI (Master_Validasi_Site) ---
 elif st.session_state["active_tab"] == "master":
-    st.subheader("Status Validasi Site & Audit Verdict")
+    st.subheader(f"Status Validasi Site & Audit Verdict ({TAB_MASTER})")
+
     fs_counts = df_master_view["Final_Status_Group"].value_counts() if not df_master_view.empty else pd.Series(dtype=int)
     av_counts = df_master_view["Audit_Verdict_Group"].value_counts() if not df_master_view.empty else pd.Series(dtype=int)
 
@@ -633,6 +622,61 @@ elif st.session_state["active_tab"] == "master":
     k2.metric("HOLD - NEED REVISION", int(fs_counts.get("HOLD - NEED REVISION", 0)))
     k3.metric("COMPLIANT", int(av_counts.get("COMPLIANT", 0)))
     k4.metric("LEGACY / PRE-QC", int(av_counts.get("LEGACY / PRE-QC GATE", 0)))
+
+    c_m1, c_m2 = st.columns(2)
+    with c_m1:
+        st.caption(f"Site per Final Status ({TAB_MASTER})")
+        if not df_master_view.empty and "Final_Status_Group" in df_master_view.columns:
+            fs_df = fs_counts.reset_index()
+            fs_df.columns = ["Final_Status", "Jumlah"]
+            fig_m1 = px.bar(
+                fs_df,
+                x="Jumlah",
+                y="Final_Status",
+                orientation="h",
+                color="Final_Status",
+                color_discrete_sequence=["#16a34a", "#dc2626", "#f59e0b", "#005A9C"],
+            )
+            fig_m1.update_layout(
+                height=190,
+                showlegend=False,
+                margin=dict(l=5, r=10, t=5, b=5),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(
+                fig_m1,
+                use_container_width=True,
+                config={"staticPlot": True, "displayModeBar": False},
+            )
+        else:
+            st.info("Belum ada data Final Status.")
+
+    with c_m2:
+        st.caption(f"Site per Audit Verdict ({TAB_MASTER})")
+        if not df_master_view.empty and "Audit_Verdict_Group" in df_master_view.columns:
+            av_df = av_counts.reset_index()
+            av_df.columns = ["Audit_Verdict", "Jumlah"]
+            fig_m2 = px.bar(
+                av_df,
+                x="Jumlah",
+                y="Audit_Verdict",
+                orientation="h",
+                color="Audit_Verdict",
+                color_discrete_sequence=["#16a34a", "#dc2626", "#64748b", "#005A9C"],
+            )
+            fig_m2.update_layout(
+                height=190,
+                showlegend=False,
+                margin=dict(l=5, r=10, t=5, b=5),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(
+                fig_m2,
+                use_container_width=True,
+                config={"staticPlot": True, "displayModeBar": False},
+            )
+        else:
+            st.info("Belum ada data Audit Verdict.")
 
     cf1, cf2 = st.columns(2)
     with cf1:
@@ -681,13 +725,69 @@ elif st.session_state["active_tab"] == "master":
         max_rows=limit_rows,
     )
 
+# --- 3. TAB RIWAYAT ATP (Log_ATP_History) ---
 else:
     st.subheader(f"Riwayat ATP ({TAB_ATP})")
+
     atp_counts = df_atp_view["Event_Type_Clean"].value_counts() if not df_atp_view.empty else pd.Series(dtype=int)
     a1, a2, a3 = st.columns(3)
     a1.metric("Total Event ATP", len(df_atp_view))
     a2.metric("Approved", int(atp_counts.get("APPROVED", 0)))
     a3.metric("Lainnya", int(len(df_atp_view) - atp_counts.get("APPROVED", 0)))
+
+    c_a1, c_a2 = st.columns(2)
+    with c_a1:
+        st.caption(f"Event per Jenis Event ({TAB_ATP})")
+        if not df_atp_view.empty and "Event_Type_Clean" in df_atp_view.columns:
+            ev_df = atp_counts.reset_index()
+            ev_df.columns = ["Event_Type", "Jumlah"]
+            fig_a1 = px.bar(
+                ev_df,
+                x="Event_Type",
+                y="Jumlah",
+                color="Event_Type",
+                color_discrete_sequence=["#16a34a", "#005A9C", "#dc2626", "#f59e0b"],
+            )
+            fig_a1.update_layout(
+                height=190,
+                showlegend=False,
+                margin=dict(l=5, r=10, t=5, b=5),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(
+                fig_a1,
+                use_container_width=True,
+                config={"staticPlot": True, "displayModeBar": False},
+            )
+        else:
+            st.info("Belum ada data Event Type ATP.")
+
+    with c_a2:
+        st.caption(f"Event per Status ATP ({TAB_ATP})")
+        if not df_atp_view.empty and "Status_ATP" in df_atp_view.columns:
+            st_df = df_atp_view["Status_ATP"].value_counts().reset_index()
+            st_df.columns = ["Status_ATP", "Jumlah"]
+            fig_a2 = px.bar(
+                st_df,
+                x="Jumlah",
+                y="Status_ATP",
+                orientation="h",
+                color="Status_ATP",
+                color_discrete_sequence=["#005A9C", "#1B365D", "#16a34a", "#dc2626"],
+            )
+            fig_a2.update_layout(
+                height=190,
+                showlegend=False,
+                margin=dict(l=5, r=10, t=5, b=5),
+                plot_bgcolor="white",
+            )
+            st.plotly_chart(
+                fig_a2,
+                use_container_width=True,
+                config={"staticPlot": True, "displayModeBar": False},
+            )
+        else:
+            st.info("Belum ada data Status ATP.")
 
     render_styled_table(
         df_atp_view,
@@ -703,4 +803,4 @@ else:
         ],
         badge_cols={"Status_ATP", "Event_Type"},
         max_rows=limit_rows,
-    )
+    )s
