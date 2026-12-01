@@ -803,4 +803,4 @@ else:
         ],
         badge_cols={"Status_ATP", "Event_Type"},
         max_rows=limit_rows,
-    )s
+    )
