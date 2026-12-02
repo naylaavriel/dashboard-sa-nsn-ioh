@@ -1,5 +1,4 @@
 import html
-import json
 import os
 import re
 from datetime import timedelta
@@ -36,6 +35,153 @@ DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/17I1icQx6YUcUXI6lsmu
 TAB_LOG = "Log_Daily_Activity"
 TAB_MASTER = "Master_Validasi_Site"
 TAB_ATP = "Log_ATP_History"
+
+
+# ==============================================================================
+# BIDIRECTIONAL COMPONENT TABEL KLIK BARIS (TANPA RELOAD HALAMAN)
+# ==============================================================================
+_CLICKABLE_TABLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_row_click_comp")
+os.makedirs(_CLICKABLE_TABLE_DIR, exist_ok=True)
+
+_INDEX_HTML_PATH = os.path.join(_CLICKABLE_TABLE_DIR, "index.html")
+_INDEX_HTML_CONTENT = """<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 2px;
+    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: transparent;
+  }
+  .tbl-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    overflow-x: auto;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    color: #0f172a;
+  }
+  thead th {
+    text-align: left;
+    padding: 10px 12px;
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    color: #475569;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+    white-space: nowrap;
+  }
+  tbody tr.site-row {
+    cursor: pointer;
+    transition: background-color 0.12s ease;
+  }
+  tbody tr.site-row:hover {
+    background-color: #eff6ff;
+  }
+  tbody td {
+    padding: 9px 12px;
+    border-bottom: 1px solid #f1f5f9;
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  tbody tr:last-child td {
+    border-bottom: none;
+  }
+  .pill {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+  .pill-ok {
+    background: #dcfce7;
+    color: #15803d;
+    border: 1px solid #bbf7d0;
+  }
+  .pill-bad {
+    background: #fee2e2;
+    color: #b91c1c;
+    border: 1px solid #fecaca;
+  }
+  .pill-info {
+    background: #dbeafe;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+  }
+  .pill-warn {
+    background: #fef3c7;
+    color: #b45309;
+    border: 1px solid #fde68a;
+  }
+</style>
+</head>
+<body>
+  <div id="root"></div>
+  <script>
+    (function() {
+      function sendToStreamlit(type, payload) {
+        window.parent.postMessage(Object.assign({
+          isStreamlitMessage: true,
+          type: type
+        }, payload), "*");
+      }
+
+      function setFrameHeight(height) {
+        sendToStreamlit("streamlit:setFrameHeight", { height: height });
+      }
+
+      function setComponentValue(value) {
+        sendToStreamlit("streamlit:setComponentValue", { value: value, dataType: "json" });
+      }
+
+      window.addEventListener("message", function(event) {
+        const data = event.data;
+        if (!data || data.type !== "streamlit:render") return;
+        const args = data.args || {};
+        const root = document.getElementById("root");
+        root.innerHTML = args.html || "";
+
+        const rows = root.querySelectorAll("tr.site-row");
+        rows.forEach(function(tr) {
+          tr.onclick = function() {
+            const raw = tr.getAttribute("data-payload");
+            if (!raw) return;
+            try {
+              const parsed = JSON.parse(raw);
+              parsed._click_seq = Date.now() + "_" + Math.random().toString(36).slice(2, 7);
+              setComponentValue(parsed);
+            } catch (e) {}
+          };
+        });
+
+        const totalH = Math.min(640, Math.max(140, (document.body.scrollHeight || 220) + 12));
+        setFrameHeight(totalH);
+      });
+
+      sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
+    })();
+  </script>
+</body>
+</html>
+"""
+
+with open(_INDEX_HTML_PATH, "w", encoding="utf-8") as _f:
+    _f.write(_INDEX_HTML_CONTENT)
+
+_row_click_component = components.declare_component(
+    "clickable_site_table", path=_CLICKABLE_TABLE_DIR
+)
 
 
 # ==============================================================================
@@ -378,17 +524,13 @@ def show_site_detail_modal(
         )
 
 
-def render_clean_clickable_table(
+def render_row_clickable_badge_table(
     df: pd.DataFrame,
     columns: list[str],
     badge_cols: set[str] = None,
     max_rows: int = 15,
-    component_key: str = "clean_tbl",
+    component_key: str = "row_tbl",
 ):
-    """
-    Tabel HTML bergaya bersih tanpa checkbox grid bawaan:
-    klik langsung baris mana pun untuk membuka pop-up detail site.
-    """
     badge_cols = badge_cols or set()
     avail_cols = [c for c in columns if c in df.columns]
     if df.empty or not avail_cols:
@@ -399,16 +541,20 @@ def render_clean_clickable_table(
     th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
 
     tr_list = []
-    for idx, row in rows_slice.iterrows():
-        payload = {
-            "Site_ID": str(row.get("Site_ID", "")).strip(),
-            "Site_Name": str(row.get("Site_Name", "")).strip(),
-            "System_Key": str(row.get("System_Key", "")).strip(),
-            "SMP_ID": str(row.get("SMP_ID", "")).strip(),
-            "Region": str(row.get("Region", "")).strip(),
-        }
-        payload_json = html.escape(json.dumps(payload), quote=True)
-
+    for _, row in rows_slice.iterrows():
+        payload_json = (
+            '{"Site_ID":'
+            + pd.io.json.dumps(str(row.get("Site_ID", "")).strip())
+            + ',"Site_Name":'
+            + pd.io.json.dumps(str(row.get("Site_Name", "")).strip())
+            + ',"System_Key":'
+            + pd.io.json.dumps(str(row.get("System_Key", "")).strip())
+            + ',"SMP_ID":'
+            + pd.io.json.dumps(str(row.get("SMP_ID", "")).strip())
+            + ',"Region":'
+            + pd.io.json.dumps(str(row.get("Region", "")).strip())
+            + "}"
+        )
         tds = []
         for c in avail_cols:
             raw_val = row.get(c, "-")
@@ -419,132 +565,34 @@ def render_clean_clickable_table(
                     f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>"
                 )
         tr_list.append(
-            f'<tr class="clickable-site-row" data-site="{payload_json}">{"".join(tds)}</tr>'
+            f'<tr class="site-row" data-payload="{html.escape(payload_json, quote=True)}">{"".join(tds)}</tr>'
         )
 
-    row_count = len(rows_slice)
-    est_height = min(640, max(180, 52 + row_count * 42))
+    card_html = (
+        '<div class="tbl-card"><table><thead><tr>'
+        + th_html
+        + "</tr></thead><tbody>"
+        + "".join(tr_list)
+        + "</tbody></table></div>"
+    )
 
-    widget_html = f"""
-    <!DOCTYPE html>
-    <html>
-    <head>
-    <meta charset="utf-8" />
-    <style>
-      body {{
-        margin: 0;
-        padding: 2px;
-        font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        background: transparent;
-      }}
-      .clean-tbl-card {{
-        background: #ffffff;
-        border: 1px solid #e2e8f0;
-        border-radius: 10px;
-        overflow-x: auto;
-        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-      }}
-      table {{
-        width: 100%;
-        border-collapse: collapse;
-        font-size: 12.5px;
-        color: #0f172a;
-      }}
-      thead th {{
-        text-align: left;
-        padding: 10px 12px;
-        font-size: 11px;
-        font-weight: 700;
-        letter-spacing: 0.02em;
-        color: #475569;
-        background: #f8fafc;
-        border-bottom: 1px solid #e2e8f0;
-        white-space: nowrap;
-      }}
-      tbody tr.clickable-site-row {{
-        cursor: pointer;
-        transition: background-color 0.12s ease;
-      }}
-      tbody tr.clickable-site-row:hover {{
-        background-color: #eff6ff;
-      }}
-      tbody td {{
-        padding: 9px 12px;
-        border-bottom: 1px solid #f1f5f9;
-        white-space: nowrap;
-        vertical-align: middle;
-      }}
-      tbody tr:last-child td {{
-        border-bottom: none;
-      }}
-      .pill {{
-        display: inline-block;
-        padding: 2px 8px;
-        border-radius: 999px;
-        font-size: 11px;
-        font-weight: 600;
-        line-height: 1.35;
-      }}
-      .pill-ok {{
-        background: #dcfce7;
-        color: #15803d;
-        border: 1px solid #bbf7d0;
-      }}
-      .pill-bad {{
-        background: #fee2e2;
-        color: #b91c1c;
-        border: 1px solid #fecaca;
-      }}
-      .pill-info {{
-        background: #dbeafe;
-        color: #1d4ed8;
-        border: 1px solid #bfdbfe;
-      }}
-      .pill-warn {{
-        background: #fef3c7;
-        color: #b45309;
-        border: 1px solid #fde68a;
-      }}
-    </style>
-    </head>
-    <body>
-      <div class="clean-tbl-card">
-        <table>
-          <thead><tr>{th_html}</tr></thead>
-          <tbody>{"".join(tr_list)}</tbody>
-        </table>
-      </div>
-      <script>
-        (function() {{
-          const rows = document.querySelectorAll("tr.clickable-site-row");
-          rows.forEach((tr) => {{
-            tr.addEventListener("click", () => {{
-              const raw = tr.getAttribute("data-site");
-              if (!raw) return;
-              try {{
-                const parsed = JSON.parse(raw);
-                const params = new URLSearchParams();
-                params.set("site_key", parsed.System_Key || "");
-                params.set("site_smp", parsed.SMP_ID || "");
-                params.set("site_id", parsed.Site_ID || "");
-                params.set("site_name", parsed.Site_Name || "");
-                params.set("site_region", parsed.Region || "");
-                const topWin = window.parent || window;
-                const nextUrl = topWin.location.pathname + "?" + params.toString();
-                topWin.history.replaceState({{}}, "", nextUrl);
-                topWin.location.reload();
-              }} catch (e) {{}}
-            }});
-          }});
-        }})();
-      </script>
-    </body>
-    </html>
-    """
+    clicked = _row_click_component(html=card_html, key=component_key, default=None)
+    if isinstance(clicked, dict):
+        seq = clicked.get("_click_seq")
+        last_seq_key = f"_last_seq_{component_key}"
+        if seq and st.session_state.get(last_seq_key) != seq:
+            st.session_state[last_seq_key] = seq
+            st.session_state["_open_site_modal"] = {
+                "Site_ID": clicked.get("Site_ID", ""),
+                "Site_Name": clicked.get("Site_Name", ""),
+                "System_Key": clicked.get("System_Key", ""),
+                "SMP_ID": clicked.get("SMP_ID", ""),
+                "Region": clicked.get("Region", ""),
+            }
+            st.rerun()
 
-    components.html(widget_html, height=est_height, scrolling=True)
     if len(df) > max_rows:
-        st.caption(f"Menampilkan {max_rows} dari {len(df)} baris. Klik baris untuk melihat detail site.")
+        st.caption(f"Menampilkan {max_rows} dari {len(df)} baris.")
 
 
 # ==============================================================================
@@ -979,7 +1027,7 @@ if st.session_state["active_tab"] == "log":
         else:
             st.info("Belum ada data item validasi.")
 
-    render_clean_clickable_table(
+    render_row_clickable_badge_table(
         df_log_view,
         columns=[
             "Log_ID",
@@ -1101,7 +1149,7 @@ elif st.session_state["active_tab"] == "master":
                 df_master_table["Audit_Verdict_Group"].isin(filter_av)
             ]
 
-    render_clean_clickable_table(
+    render_row_clickable_badge_table(
         df_master_table,
         columns=[
             "Region",
@@ -1196,7 +1244,7 @@ else:
         else:
             st.info("Belum ada data Status ATP.")
 
-    render_clean_clickable_table(
+    render_row_clickable_badge_table(
         df_atp_view,
         columns=[
             "Timestamp",
@@ -1215,20 +1263,10 @@ else:
 
 
 # ==============================================================================
-# TRIGGER POP-UP MODAL SAAT BARIS DI TABEL BERSIH DIKLIK
+# TRIGGER POP-UP MODAL SAAT BARIS DI TABEL DIKLIK
 # ==============================================================================
-qp_site_id = st.query_params.get("site_id", "")
-qp_site_key = st.query_params.get("site_key", "")
-qp_site_smp = st.query_params.get("site_smp", "")
-
-if any([qp_site_id, qp_site_key, qp_site_smp]):
-    clicked_info = {
-        "Site_ID": str(qp_site_id).strip(),
-        "Site_Name": str(st.query_params.get("site_name", "")).strip(),
-        "System_Key": str(qp_site_key).strip(),
-        "SMP_ID": str(qp_site_smp).strip(),
-        "Region": str(st.query_params.get("site_region", "")).strip(),
-    }
-    for k in ["site_id", "site_name", "site_key", "site_smp", "site_region"]:
-        st.query_params.pop(k, None)
-    show_site_detail_modal(clicked_info, df_master_clean, df_sa_all, df_atp_clean)
+open_modal_payload = st.session_state.pop("_open_site_modal", None)
+if isinstance(open_modal_payload, dict):
+    show_site_detail_modal(
+        open_modal_payload, df_master_clean, df_sa_all, df_atp_clean
+    )
