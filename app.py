@@ -191,20 +191,11 @@ def make_badge(val) -> str:
     return f'<span class="pill pill-warn">{esc}</span>'
 
 
-def build_site_lookup_token(row: pd.Series) -> str:
-    sys_k = str(row.get("System_Key", "")).strip()
-    smp_i = str(row.get("SMP_ID", "")).strip()
-    site_i = str(row.get("Site_ID", "")).strip()
-    return f"{sys_k}||{smp_i}||{site_i}"
-
-
 def render_styled_table(
     df: pd.DataFrame,
     columns: list[str],
     badge_cols: set[str] = None,
     max_rows: int = 15,
-    clickable_site_modal: bool = False,
-    table_key: str = "tbl",
 ):
     badge_cols = badge_cols or set()
     avail_cols = [c for c in columns if c in df.columns]
@@ -212,70 +203,28 @@ def render_styled_table(
         st.info("Tidak ada data untuk ditampilkan pada tabel ini.")
         return
 
-    rows_slice = df.head(max_rows).reset_index(drop=True)
-
-    if not clickable_site_modal:
-        th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
-        tbody_rows = []
-        for _, row in rows_slice.iterrows():
-            tds = []
-            for c in avail_cols:
-                raw_val = row.get(c, "-")
-                if c in badge_cols:
-                    tds.append(f"<td>{make_badge(raw_val)}</td>")
-                else:
-                    tds.append(
-                        f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>"
-                    )
-            tbody_rows.append(f"<tr>{''.join(tds)}</tr>")
-
-        st.markdown(
-            f"""
-            <div class="tbl-wrap">
-                <table class="styled-tbl">
-                    <thead><tr>{th_html}</tr></thead>
-                    <tbody>{''.join(tbody_rows)}</tbody>
-                </table>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    else:
-        th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
-        for idx, row in rows_slice.iterrows():
-            c_btn, c_info = st.columns([0.9, 11.1], vertical_alignment="center")
-            token = build_site_lookup_token(row)
-            with c_btn:
-                if st.button(
-                    "Detail",
-                    key=f"{table_key}_detail_{idx}_{token}",
-                    use_container_width=True,
-                ):
-                    st.session_state["modal_site_token"] = token
-                    st.rerun()
-
-            tds = []
-            for c in avail_cols:
-                raw_val = row.get(c, "-")
-                if c in badge_cols:
-                    tds.append(f"<td>{make_badge(raw_val)}</td>")
-                else:
-                    tds.append(
-                        f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>"
-                    )
-            thead_block = f"<thead><tr>{th_html}</tr></thead>" if idx == 0 else ""
-            with c_info:
-                st.markdown(
-                    f"""
-                    <div class="tbl-wrap" style="margin-bottom:4px;">
-                        <table class="styled-tbl">
-                            {thead_block}
-                            <tbody><tr>{''.join(tds)}</tr></tbody>
-                        </table>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
+    th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
+    tbody_rows = []
+    for _, row in df.head(max_rows).iterrows():
+        tds = []
+        for c in avail_cols:
+            raw_val = row.get(c, "-")
+            if c in badge_cols:
+                tds.append(f"<td>{make_badge(raw_val)}</td>")
+            else:
+                tds.append(
+                    f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>"
                 )
+        tbody_rows.append("<tr>" + "".join(tds) + "</tr>")
+
+    table_html = (
+        '<div class="tbl-wrap"><table class="styled-tbl"><thead><tr>'
+        + th_html
+        + "</tr></thead><tbody>"
+        + "".join(tbody_rows)
+        + "</tbody></table></div>"
+    )
+    st.markdown(table_html, unsafe_allow_html=True)
 
     if len(df) > max_rows:
         st.caption(f"Menampilkan {max_rows} dari {len(df)} baris.")
@@ -283,15 +232,14 @@ def render_styled_table(
 
 @st.dialog("Detail Validasi Site", width="large")
 def show_site_detail_modal(
-    site_token: str,
+    site_identifier: dict,
     df_master_src: pd.DataFrame,
     df_log_src: pd.DataFrame,
     df_atp_src: pd.DataFrame,
 ):
-    parts = site_token.split("||")
-    q_sys = parts[0].strip() if len(parts) > 0 else ""
-    q_smp = parts[1].strip() if len(parts) > 1 else ""
-    q_site = parts[2].strip() if len(parts) > 2 else ""
+    q_sys = str(site_identifier.get("System_Key", "")).strip()
+    q_smp = str(site_identifier.get("SMP_ID", "")).strip()
+    q_site = str(site_identifier.get("Site_ID", "")).strip()
 
     row_m = pd.DataFrame()
     if not df_master_src.empty:
@@ -314,10 +262,10 @@ def show_site_detail_modal(
     else:
         m = pd.Series(dtype=object)
         site_id = q_site
-        site_name = ""
+        site_name = str(site_identifier.get("Site_Name", "")).strip()
         sys_key = q_sys
         smp_id = q_smp
-        region = ""
+        region = str(site_identifier.get("Region", "")).strip()
 
     log_site = pd.DataFrame()
     if not df_log_src.empty:
@@ -403,16 +351,12 @@ def show_site_detail_modal(
                     val_qc = str(m[col_c]).strip()
                     break
         target_col = left_qc if idx % 2 == 0 else right_qc
-        target_col.markdown(
-            f"""
-            <div style="display:flex;justify-content:space-between;align-items:center;
-                        padding:6px 10px;border-bottom:1px solid #f1f5f9;font-size:12px;">
-                <span>{html.escape(label_qc)}</span>
-                <span>{make_badge(val_qc)}</span>
-            </div>
-            """,
-            unsafe_allow_html=True,
+        qc_row_html = (
+            '<div style="display:flex;justify-content:space-between;align-items:center;'
+            'padding:6px 10px;border-bottom:1px solid #f1f5f9;font-size:12px;">'
+            f"<span>{html.escape(label_qc)}</span><span>{make_badge(val_qc)}</span></div>"
         )
+        target_col.markdown(qc_row_html, unsafe_allow_html=True)
 
     st.markdown(f"**Riwayat Log_Daily_Activity ({len(log_site)})**")
     if log_site.empty:
@@ -429,8 +373,45 @@ def show_site_detail_modal(
             ],
             badge_cols={"Status_Validasi"},
             max_rows=10,
-            table_key="modal_log_tbl",
         )
+
+
+def render_instant_site_modal_trigger(df_rows: pd.DataFrame, trigger_key: str):
+    """Memicu pop-up detail site secara instan begitu site dipilih/diubah."""
+    if df_rows.empty:
+        return
+
+    options_map = {}
+    labels = [""]
+    for idx, r in df_rows.reset_index(drop=True).iterrows():
+        sid = str(r.get("Site_ID", "")).strip()
+        sname = str(r.get("Site_Name", "")).strip()
+        skey = str(r.get("System_Key", "")).strip()
+        smp = str(r.get("SMP_ID", "")).strip()
+        lbl = f"{idx + 1}. {sid or '-'} | {sname or skey or smp or '-'}"
+        labels.append(lbl)
+        options_map[lbl] = {
+            "Site_ID": sid,
+            "Site_Name": sname,
+            "System_Key": skey,
+            "SMP_ID": smp,
+            "Region": str(r.get("Region", "")).strip(),
+        }
+
+    def _on_pick():
+        picked_lbl = st.session_state.get(trigger_key, "")
+        if picked_lbl and picked_lbl in options_map:
+            st.session_state["_pending_modal_site"] = options_map[picked_lbl]
+            st.session_state[trigger_key] = ""
+
+    st.selectbox(
+        "Pilih Site untuk buka Pop-Up Detail:",
+        options=labels,
+        index=0,
+        key=trigger_key,
+        on_change=_on_pick,
+        format_func=lambda x: "— Klik / pilih site untuk buka detail —" if x == "" else x,
+    )
 
 
 # ==============================================================================
@@ -453,12 +434,7 @@ st.sidebar.caption(f"Sumber Tab:\n- `{TAB_LOG}`\n- `{TAB_MASTER}`\n- `{TAB_ATP}`
 # BANNER & PENARIKAN DATA
 # ==============================================================================
 st.markdown(
-    """
-    <div class="top-hero-banner">
-        <div class="top-hero-title">Dashboard Review Log Activity PIC PUSAT | NSN - IOH</div>
-        <div class="top-hero-subtitle"></div>
-    </div>
-    """,
+    '<div class="top-hero-banner"><div class="top-hero-title">Dashboard Review Log Activity PIC PUSAT | NSN - IOH</div><div class="top-hero-subtitle"></div></div>',
     unsafe_allow_html=True,
 )
 
@@ -870,6 +846,7 @@ if st.session_state["active_tab"] == "log":
         else:
             st.info("Belum ada data item validasi.")
 
+    render_instant_site_modal_trigger(df_log_view.head(limit_rows), "pick_modal_log")
     render_styled_table(
         df_log_view,
         columns=[
@@ -888,8 +865,6 @@ if st.session_state["active_tab"] == "log":
         ],
         badge_cols={"Item_Kategori", "Status_Validasi"},
         max_rows=limit_rows,
-        clickable_site_modal=True,
-        table_key="log_tbl",
     )
 
 # --- 2. TAB MASTER VALIDASI (Master_Validasi_Site) ---
@@ -993,6 +968,7 @@ elif st.session_state["active_tab"] == "master":
                 df_master_table["Audit_Verdict_Group"].isin(filter_av)
             ]
 
+    render_instant_site_modal_trigger(df_master_table.head(limit_rows), "pick_modal_master")
     render_styled_table(
         df_master_table,
         columns=[
@@ -1017,8 +993,6 @@ elif st.session_state["active_tab"] == "master":
             "Audit_Verdict_Group",
         },
         max_rows=limit_rows,
-        clickable_site_modal=True,
-        table_key="master_tbl",
     )
 
 # --- 3. TAB RIWAYAT ATP (Log_ATP_History) ---
@@ -1089,6 +1063,7 @@ else:
         else:
             st.info("Belum ada data Status ATP.")
 
+    render_instant_site_modal_trigger(df_atp_view.head(limit_rows), "pick_modal_atp")
     render_styled_table(
         df_atp_view,
         columns=[
@@ -1103,17 +1078,12 @@ else:
         ],
         badge_cols={"Status_ATP", "Event_Type"},
         max_rows=limit_rows,
-        clickable_site_modal=True,
-        table_key="atp_tbl",
     )
 
 
 # ==============================================================================
-# TRIGGER POP-UP MODAL SAAT TOMBOL "DETAIL" DI BARIS TABEL DIPENCET
+# TRIGGER POP-UP MODAL SAAT SITE DIPILIH
 # ==============================================================================
-active_modal_token = st.session_state.get("modal_site_token")
-if active_modal_token:
-    st.session_state["modal_site_token"] = None
-    show_site_detail_modal(
-        str(active_modal_token), df_master_clean, df_sa_all, df_atp_clean
-    )
+pending_modal = st.session_state.pop("_pending_modal_site", None)
+if isinstance(pending_modal, dict):
+    show_site_detail_modal(pending_modal, df_master_clean, df_sa_all, df_atp_clean)
