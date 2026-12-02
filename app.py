@@ -2,7 +2,6 @@ import html
 import os
 import re
 from datetime import timedelta
-from urllib.parse import quote
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -26,31 +25,6 @@ def load_css(file_path: str = "style.css"):
     if os.path.exists(file_path):
         with open(file_path, "r", encoding="utf-8") as f:
             st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
-
-    # Styling kecil agar link "Detail" di baris tabel tetap rapi & menyatu
-    st.markdown(
-        """
-        <style>
-        .row-detail-btn {
-            display: inline-block;
-            padding: 2px 8px;
-            border-radius: 6px;
-            font-size: 11px;
-            font-weight: 600;
-            text-decoration: none !important;
-            color: #005A9C !important;
-            background: #eff6ff;
-            border: 1px solid #bfdbfe;
-            white-space: nowrap;
-        }
-        .row-detail-btn:hover {
-            background: #dbeafe;
-            border-color: #93c5fd;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
 
 
 load_css("style.css")
@@ -230,6 +204,7 @@ def render_styled_table(
     badge_cols: set[str] = None,
     max_rows: int = 15,
     clickable_site_modal: bool = False,
+    table_key: str = "tbl",
 ):
     badge_cols = badge_cols or set()
     avail_cols = [c for c in columns if c in df.columns]
@@ -237,37 +212,71 @@ def render_styled_table(
         st.info("Tidak ada data untuk ditampilkan pada tabel ini.")
         return
 
-    header_prefix = "<th>Aksi</th>" if clickable_site_modal else ""
-    th_html = header_prefix + "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
+    rows_slice = df.head(max_rows).reset_index(drop=True)
 
-    tbody_rows = []
-    for _, row in df.head(max_rows).iterrows():
-        tds = []
-        if clickable_site_modal:
+    if not clickable_site_modal:
+        th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
+        tbody_rows = []
+        for _, row in rows_slice.iterrows():
+            tds = []
+            for c in avail_cols:
+                raw_val = row.get(c, "-")
+                if c in badge_cols:
+                    tds.append(f"<td>{make_badge(raw_val)}</td>")
+                else:
+                    tds.append(
+                        f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>"
+                    )
+            tbody_rows.append(f"<tr>{''.join(tds)}</tr>")
+
+        st.markdown(
+            f"""
+            <div class="tbl-wrap">
+                <table class="styled-tbl">
+                    <thead><tr>{th_html}</tr></thead>
+                    <tbody>{''.join(tbody_rows)}</tbody>
+                </table>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    else:
+        th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
+        for idx, row in rows_slice.iterrows():
+            c_btn, c_info = st.columns([0.9, 11.1], vertical_alignment="center")
             token = build_site_lookup_token(row)
-            encoded_token = quote(token, safe="")
-            tds.append(
-                f'<td><a class="row-detail-btn" href="?open_site={encoded_token}" target="_self">Detail</a></td>'
-            )
-        for c in avail_cols:
-            raw_val = row.get(c, "-")
-            if c in badge_cols:
-                tds.append(f"<td>{make_badge(raw_val)}</td>")
-            else:
-                tds.append(f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>")
-        tbody_rows.append(f"<tr>{''.join(tds)}</tr>")
+            with c_btn:
+                if st.button(
+                    "Detail",
+                    key=f"{table_key}_detail_{idx}_{token}",
+                    use_container_width=True,
+                ):
+                    st.session_state["modal_site_token"] = token
+                    st.rerun()
 
-    st.markdown(
-        f"""
-        <div class="tbl-wrap">
-            <table class="styled-tbl">
-                <thead><tr>{th_html}</tr></thead>
-                <tbody>{''.join(tbody_rows)}</tbody>
-            </table>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+            tds = []
+            for c in avail_cols:
+                raw_val = row.get(c, "-")
+                if c in badge_cols:
+                    tds.append(f"<td>{make_badge(raw_val)}</td>")
+                else:
+                    tds.append(
+                        f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>"
+                    )
+            thead_block = f"<thead><tr>{th_html}</tr></thead>" if idx == 0 else ""
+            with c_info:
+                st.markdown(
+                    f"""
+                    <div class="tbl-wrap" style="margin-bottom:4px;">
+                        <table class="styled-tbl">
+                            {thead_block}
+                            <tbody><tr>{''.join(tds)}</tr></tbody>
+                        </table>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
     if len(df) > max_rows:
         st.caption(f"Menampilkan {max_rows} dari {len(df)} baris.")
 
@@ -340,7 +349,11 @@ def show_site_detail_modal(
     if not status_atp_val:
         status_atp_val = "-"
 
-    count_rej = str(m.get("Count_Rejection", m.get("Rejection_Count", "0"))).strip() if not m.empty else "0"
+    count_rej = (
+        str(m.get("Count_Rejection", m.get("Rejection_Count", "0"))).strip()
+        if not m.empty
+        else "0"
+    )
     if not count_rej:
         count_rej = "0"
 
@@ -351,9 +364,17 @@ def show_site_detail_modal(
     )
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Final Status", (str(m.get("Final_Status", m.get("Final_Status_Group", "-"))) if not m.empty else "-") or "-")
+    c1.metric(
+        "Final Status",
+        (str(m.get("Final_Status", m.get("Final_Status_Group", "-"))) if not m.empty else "-")
+        or "-",
+    )
     c2.metric("Status ATP", status_atp_val)
-    c3.metric("Audit Verdict", (str(m.get("Audit_Verdict", m.get("Audit_Verdict_Group", "-"))) if not m.empty else "-") or "-")
+    c3.metric(
+        "Audit Verdict",
+        (str(m.get("Audit_Verdict", m.get("Audit_Verdict_Group", "-"))) if not m.empty else "-")
+        or "-",
+    )
     c4.metric("Count Rejection", count_rej)
 
     st.markdown("**Status 10 Item Validasi QC**")
@@ -367,7 +388,10 @@ def show_site_detail_modal(
         ("07. NETGear MOS", ["07_NETGear_MOS", "07. NETGear MOS"]),
         ("08. NETGear ATF Basic", ["08_NETGear_ATF_Basic", "08. NETGear ATF Basic"]),
         ("09. NETGear ATF Redeploy", ["09_NETGear_ATF_Redeploy", "09. NETGear ATF Redeploy"]),
-        ("10. NETGear ATF Additional", ["10_NETGear_ATF_Additional", "10. NETGear ATF Additional"]),
+        (
+            "10. NETGear ATF Additional",
+            ["10_NETGear_ATF_Additional", "10. NETGear ATF Additional"],
+        ),
     ]
 
     left_qc, right_qc = st.columns(2)
@@ -396,9 +420,16 @@ def show_site_detail_modal(
     else:
         render_styled_table(
             log_site,
-            columns=["Timestamp", "Email_Validator", "Item_Validasi", "Status_Validasi", "Catatan_Revisi"],
+            columns=[
+                "Timestamp",
+                "Email_Validator",
+                "Item_Validasi",
+                "Status_Validasi",
+                "Catatan_Revisi",
+            ],
             badge_cols={"Status_Validasi"},
             max_rows=10,
+            table_key="modal_log_tbl",
         )
 
 
@@ -434,9 +465,13 @@ st.markdown(
 try:
     with st.spinner("Mengambil data dari Google Sheets..."):
         df_log_raw = load_sheet_tab(sheet_url.strip(), TAB_LOG, st.session_state.cache_buster)
-        df_master_raw = load_sheet_tab(sheet_url.strip(), TAB_MASTER, st.session_state.cache_buster)
+        df_master_raw = load_sheet_tab(
+            sheet_url.strip(), TAB_MASTER, st.session_state.cache_buster
+        )
         try:
-            df_atp_raw = load_sheet_tab(sheet_url.strip(), TAB_ATP, st.session_state.cache_buster)
+            df_atp_raw = load_sheet_tab(
+                sheet_url.strip(), TAB_ATP, st.session_state.cache_buster
+            )
         except Exception as atp_err:
             st.warning(f"Tab '{TAB_ATP}' belum dapat dimuat: {atp_err}")
             df_atp_raw = pd.DataFrame()
@@ -451,14 +486,22 @@ except Exception as e:
 if df_log_raw.empty:
     df_sa_all = pd.DataFrame()
 else:
-    required_log_cols = ["Timestamp", "Email_Validator", "Site_ID", "Item_Validasi", "Status_Validasi"]
+    required_log_cols = [
+        "Timestamp",
+        "Email_Validator",
+        "Site_ID",
+        "Item_Validasi",
+        "Status_Validasi",
+    ]
     missing_log = [c for c in required_log_cols if c not in df_log_raw.columns]
     if missing_log:
         st.error(f"Kolom wajib tidak ditemukan di '{TAB_LOG}': {', '.join(missing_log)}")
         st.stop()
 
     item_lower = df_log_raw["Item_Validasi"].astype(str).str.strip().str.lower()
-    df_sa_all = df_log_raw[item_lower.str.contains("tower|ground", regex=True, na=False)].copy()
+    df_sa_all = df_log_raw[
+        item_lower.str.contains("tower|ground", regex=True, na=False)
+    ].copy()
     df_sa_all["Item_Kategori"] = df_sa_all["Item_Validasi"].apply(normalize_sa_item)
     df_sa_all["_activity_date"] = extract_activity_date(df_sa_all)
     df_sa_all["_ts"] = pd.to_datetime(df_sa_all["Timestamp"], errors="coerce")
@@ -501,7 +544,11 @@ with col_f1:
         sorted(
             [
                 v
-                for v in df_sa_all["Email_Validator"].dropna().astype(str).str.strip().unique()
+                for v in df_sa_all["Email_Validator"]
+                .dropna()
+                .astype(str)
+                .str.strip()
+                .unique()
                 if v
             ]
         )
@@ -539,7 +586,9 @@ if valid_dates:
     if "date_range" not in st.session_state:
         st.session_state["date_range"] = (min_d, max_d)
 
-    c_cal, c_b1, c_b2, c_b3 = st.columns([2.4, 0.8, 0.8, 0.8], vertical_alignment="bottom")
+    c_cal, c_b1, c_b2, c_b3 = st.columns(
+        [2.4, 0.8, 0.8, 0.8], vertical_alignment="bottom"
+    )
     with c_cal:
         picked = st.date_input(
             "Rentang Tanggal (Kalender):",
@@ -578,7 +627,9 @@ if valid_dates:
 df_sa_filtered = df_sa_all.copy()
 if not df_sa_filtered.empty:
     if date_range_selected:
-        s_dt, e_dt = pd.Timestamp(date_range_selected[0]), pd.Timestamp(date_range_selected[1])
+        s_dt, e_dt = pd.Timestamp(date_range_selected[0]), pd.Timestamp(
+            date_range_selected[1]
+        )
         df_sa_filtered = df_sa_filtered[
             df_sa_filtered["_activity_date"].notna()
             & (df_sa_filtered["_activity_date"] >= s_dt)
@@ -586,10 +637,15 @@ if not df_sa_filtered.empty:
         ]
     if selected_validators:
         df_sa_filtered = df_sa_filtered[
-            df_sa_filtered["Email_Validator"].astype(str).str.strip().isin(selected_validators)
+            df_sa_filtered["Email_Validator"]
+            .astype(str)
+            .str.strip()
+            .isin(selected_validators)
         ]
     if selected_items:
-        df_sa_filtered = df_sa_filtered[df_sa_filtered["Item_Kategori"].isin(selected_items)]
+        df_sa_filtered = df_sa_filtered[
+            df_sa_filtered["Item_Kategori"].isin(selected_items)
+        ]
     if search_query:
         s_key = (
             df_sa_filtered["System_Key"].astype(str).str.lower()
@@ -602,13 +658,16 @@ if not df_sa_filtered.empty:
             else pd.Series("", index=df_sa_filtered.index)
         )
         df_sa_filtered = df_sa_filtered[
-            s_key.str.contains(search_query, na=False) | smp.str.contains(search_query, na=False)
+            s_key.str.contains(search_query, na=False)
+            | smp.str.contains(search_query, na=False)
         ]
 
     df_log_view = (
         df_sa_filtered.dropna(subset=["_ts"])
         .sort_values("_ts", ascending=True)
-        .drop_duplicates(subset=["Email_Validator", "Site_ID", "Item_Kategori"], keep="last")
+        .drop_duplicates(
+            subset=["Email_Validator", "Site_ID", "Item_Kategori"], keep="last"
+        )
         .sort_values("_ts", ascending=False)
         .drop(columns=["_ts", "_activity_date"], errors="ignore")
     )
@@ -629,28 +688,58 @@ if not df_master_view.empty:
             else pd.Series("", index=df_master_view.index)
         )
         df_master_view = df_master_view[
-            m_skey.str.contains(search_query, na=False) | m_smp.str.contains(search_query, na=False)
+            m_skey.str.contains(search_query, na=False)
+            | m_smp.str.contains(search_query, na=False)
         ]
     elif selected_validators and not df_log_view.empty:
-        related_keys = set(df_log_view["System_Key"].astype(str).str.strip()) if "System_Key" in df_log_view.columns else set()
-        related_smps = set(df_log_view["SMP_ID"].astype(str).str.strip()) if "SMP_ID" in df_log_view.columns else set()
-        cond_key = df_master_view["System_Key"].astype(str).str.strip().isin(related_keys) if "System_Key" in df_master_view.columns else False
-        cond_smp = df_master_view["SMP_ID"].astype(str).str.strip().isin(related_smps) if "SMP_ID" in df_master_view.columns else False
+        related_keys = (
+            set(df_log_view["System_Key"].astype(str).str.strip())
+            if "System_Key" in df_log_view.columns
+            else set()
+        )
+        related_smps = (
+            set(df_log_view["SMP_ID"].astype(str).str.strip())
+            if "SMP_ID" in df_log_view.columns
+            else set()
+        )
+        cond_key = (
+            df_master_view["System_Key"].astype(str).str.strip().isin(related_keys)
+            if "System_Key" in df_master_view.columns
+            else False
+        )
+        cond_smp = (
+            df_master_view["SMP_ID"].astype(str).str.strip().isin(related_smps)
+            if "SMP_ID" in df_master_view.columns
+            else False
+        )
         df_master_view = df_master_view[cond_key | cond_smp]
 
 df_atp_view = df_atp_clean.copy()
 if not df_atp_view.empty:
     if date_range_selected:
-        s_dt, e_dt = pd.Timestamp(date_range_selected[0]), pd.Timestamp(date_range_selected[1])
+        s_dt, e_dt = pd.Timestamp(date_range_selected[0]), pd.Timestamp(
+            date_range_selected[1]
+        )
         df_atp_view = df_atp_view[
             df_atp_view["_event_date"].notna()
             & (df_atp_view["_event_date"] >= s_dt)
             & (df_atp_view["_event_date"] <= e_dt)
         ]
     if search_query:
-        a_skey = df_atp_view["System_Key"].astype(str).str.lower() if "System_Key" in df_atp_view.columns else pd.Series("", index=df_atp_view.index)
-        a_smp = df_atp_view["SMP_ID"].astype(str).str.lower() if "SMP_ID" in df_atp_view.columns else pd.Series("", index=df_atp_view.index)
-        df_atp_view = df_atp_view[a_skey.str.contains(search_query, na=False) | a_smp.str.contains(search_query, na=False)]
+        a_skey = (
+            df_atp_view["System_Key"].astype(str).str.lower()
+            if "System_Key" in df_atp_view.columns
+            else pd.Series("", index=df_atp_view.index)
+        )
+        a_smp = (
+            df_atp_view["SMP_ID"].astype(str).str.lower()
+            if "SMP_ID" in df_atp_view.columns
+            else pd.Series("", index=df_atp_view.index)
+        )
+        df_atp_view = df_atp_view[
+            a_skey.str.contains(search_query, na=False)
+            | a_smp.str.contains(search_query, na=False)
+        ]
 
 
 # ==============================================================================
@@ -704,9 +793,22 @@ if st.session_state["active_tab"] == "log":
 
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Total Record Terbaru", len(df_log_view))
-    m2.metric("Total Site Unik", df_log_view["Site_ID"].nunique() if not df_log_view.empty else 0)
-    m3.metric("SA Tower", int((df_log_view["Item_Kategori"] == "SA Tower").sum()) if not df_log_view.empty else 0)
-    m4.metric("SA Ground", int((df_log_view["Item_Kategori"] == "SA Ground").sum()) if not df_log_view.empty else 0)
+    m2.metric(
+        "Total Site Unik",
+        df_log_view["Site_ID"].nunique() if not df_log_view.empty else 0,
+    )
+    m3.metric(
+        "SA Tower",
+        int((df_log_view["Item_Kategori"] == "SA Tower").sum())
+        if not df_log_view.empty
+        else 0,
+    )
+    m4.metric(
+        "SA Ground",
+        int((df_log_view["Item_Kategori"] == "SA Ground").sum())
+        if not df_log_view.empty
+        else 0,
+    )
 
     c_g1, c_g2 = st.columns(2)
     with c_g1:
@@ -720,7 +822,13 @@ if st.session_state["active_tab"] == "log":
                 y="Status",
                 orientation="h",
                 color="Status",
-                color_discrete_sequence=["#005A9C", "#1B365D", "#16a34a", "#dc2626", "#f59e0b"],
+                color_discrete_sequence=[
+                    "#005A9C",
+                    "#1B365D",
+                    "#16a34a",
+                    "#dc2626",
+                    "#f59e0b",
+                ],
             )
             fig_log_1.update_layout(
                 height=190,
@@ -781,14 +889,23 @@ if st.session_state["active_tab"] == "log":
         badge_cols={"Item_Kategori", "Status_Validasi"},
         max_rows=limit_rows,
         clickable_site_modal=True,
+        table_key="log_tbl",
     )
 
 # --- 2. TAB MASTER VALIDASI (Master_Validasi_Site) ---
 elif st.session_state["active_tab"] == "master":
     st.subheader(f"Status Validasi Site & Audit Verdict ({TAB_MASTER})")
 
-    fs_counts = df_master_view["Final_Status_Group"].value_counts() if not df_master_view.empty else pd.Series(dtype=int)
-    av_counts = df_master_view["Audit_Verdict_Group"].value_counts() if not df_master_view.empty else pd.Series(dtype=int)
+    fs_counts = (
+        df_master_view["Final_Status_Group"].value_counts()
+        if not df_master_view.empty
+        else pd.Series(dtype=int)
+    )
+    av_counts = (
+        df_master_view["Audit_Verdict_Group"].value_counts()
+        if not df_master_view.empty
+        else pd.Series(dtype=int)
+    )
 
     k1, k2, k3, k4 = st.columns(4)
     k1.metric("READY TO SUBMIT ATP", int(fs_counts.get("READY TO SUBMIT ATP", 0)))
@@ -868,9 +985,13 @@ elif st.session_state["active_tab"] == "master":
     df_master_table = df_master_view.copy()
     if not df_master_table.empty:
         if filter_fs:
-            df_master_table = df_master_table[df_master_table["Final_Status_Group"].isin(filter_fs)]
+            df_master_table = df_master_table[
+                df_master_table["Final_Status_Group"].isin(filter_fs)
+            ]
         if filter_av:
-            df_master_table = df_master_table[df_master_table["Audit_Verdict_Group"].isin(filter_av)]
+            df_master_table = df_master_table[
+                df_master_table["Audit_Verdict_Group"].isin(filter_av)
+            ]
 
     render_styled_table(
         df_master_table,
@@ -897,13 +1018,18 @@ elif st.session_state["active_tab"] == "master":
         },
         max_rows=limit_rows,
         clickable_site_modal=True,
+        table_key="master_tbl",
     )
 
 # --- 3. TAB RIWAYAT ATP (Log_ATP_History) ---
 else:
     st.subheader(f"Riwayat ATP ({TAB_ATP})")
 
-    atp_counts = df_atp_view["Event_Type_Clean"].value_counts() if not df_atp_view.empty else pd.Series(dtype=int)
+    atp_counts = (
+        df_atp_view["Event_Type_Clean"].value_counts()
+        if not df_atp_view.empty
+        else pd.Series(dtype=int)
+    )
     a1, a2, a3 = st.columns(3)
     a1.metric("Total Event ATP", len(df_atp_view))
     a2.metric("Approved", int(atp_counts.get("APPROVED", 0)))
@@ -978,13 +1104,16 @@ else:
         badge_cols={"Status_ATP", "Event_Type"},
         max_rows=limit_rows,
         clickable_site_modal=True,
+        table_key="atp_tbl",
     )
 
 
 # ==============================================================================
 # TRIGGER POP-UP MODAL SAAT TOMBOL "DETAIL" DI BARIS TABEL DIPENCET
 # ==============================================================================
-open_site_param = st.query_params.get("open_site")
-if open_site_param:
-    st.query_params.pop("open_site", None)
-    show_site_detail_modal(str(open_site_param), df_master_clean, df_sa_all, df_atp_clean)
+active_modal_token = st.session_state.get("modal_site_token")
+if active_modal_token:
+    st.session_state["modal_site_token"] = None
+    show_site_detail_modal(
+        str(active_modal_token), df_master_clean, df_sa_all, df_atp_clean
+    )
