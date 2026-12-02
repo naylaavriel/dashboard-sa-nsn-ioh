@@ -1,4 +1,5 @@
 import html
+import json
 import os
 import re
 from datetime import timedelta
@@ -40,7 +41,9 @@ TAB_ATP = "Log_ATP_History"
 # ==============================================================================
 # BIDIRECTIONAL COMPONENT TABEL KLIK BARIS (TANPA RELOAD HALAMAN)
 # ==============================================================================
-_CLICKABLE_TABLE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_row_click_comp")
+_CLICKABLE_TABLE_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "_row_click_comp"
+)
 os.makedirs(_CLICKABLE_TABLE_DIR, exist_ok=True)
 
 _INDEX_HTML_PATH = os.path.join(_CLICKABLE_TABLE_DIR, "index.html")
@@ -542,19 +545,14 @@ def render_row_clickable_badge_table(
 
     tr_list = []
     for _, row in rows_slice.iterrows():
-        payload_json = (
-            '{"Site_ID":'
-            + pd.io.json.dumps(str(row.get("Site_ID", "")).strip())
-            + ',"Site_Name":'
-            + pd.io.json.dumps(str(row.get("Site_Name", "")).strip())
-            + ',"System_Key":'
-            + pd.io.json.dumps(str(row.get("System_Key", "")).strip())
-            + ',"SMP_ID":'
-            + pd.io.json.dumps(str(row.get("SMP_ID", "")).strip())
-            + ',"Region":'
-            + pd.io.json.dumps(str(row.get("Region", "")).strip())
-            + "}"
-        )
+        payload_dict = {
+            "Site_ID": str(row.get("Site_ID", "")).strip(),
+            "Site_Name": str(row.get("Site_Name", "")).strip(),
+            "System_Key": str(row.get("System_Key", "")).strip(),
+            "SMP_ID": str(row.get("SMP_ID", "")).strip(),
+            "Region": str(row.get("Region", "")).strip(),
+        }
+        payload_json = json.dumps(payload_dict)
         tds = []
         for c in avail_cols:
             raw_val = row.get(c, "-")
