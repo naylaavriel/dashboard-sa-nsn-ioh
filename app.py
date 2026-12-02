@@ -2,6 +2,7 @@ import html
 import os
 import re
 from datetime import timedelta
+from urllib.parse import quote
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -25,6 +26,31 @@ def load_css(file_path: str = "style.css"):
     if os.path.exists(file_path):
         with open(file_path, "r", encoding="utf-8") as f:
             st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
+
+    # Styling kecil agar link "Detail" di baris tabel tetap rapi & menyatu
+    st.markdown(
+        """
+        <style>
+        .row-detail-btn {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 6px;
+            font-size: 11px;
+            font-weight: 600;
+            text-decoration: none !important;
+            color: #005A9C !important;
+            background: #eff6ff;
+            border: 1px solid #bfdbfe;
+            white-space: nowrap;
+        }
+        .row-detail-btn:hover {
+            background: #dbeafe;
+            border-color: #93c5fd;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 load_css("style.css")
@@ -191,11 +217,19 @@ def make_badge(val) -> str:
     return f'<span class="pill pill-warn">{esc}</span>'
 
 
+def build_site_lookup_token(row: pd.Series) -> str:
+    sys_k = str(row.get("System_Key", "")).strip()
+    smp_i = str(row.get("SMP_ID", "")).strip()
+    site_i = str(row.get("Site_ID", "")).strip()
+    return f"{sys_k}||{smp_i}||{site_i}"
+
+
 def render_styled_table(
     df: pd.DataFrame,
     columns: list[str],
     badge_cols: set[str] = None,
     max_rows: int = 15,
+    clickable_site_modal: bool = False,
 ):
     badge_cols = badge_cols or set()
     avail_cols = [c for c in columns if c in df.columns]
@@ -203,10 +237,18 @@ def render_styled_table(
         st.info("Tidak ada data untuk ditampilkan pada tabel ini.")
         return
 
-    th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
+    header_prefix = "<th>Aksi</th>" if clickable_site_modal else ""
+    th_html = header_prefix + "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
+
     tbody_rows = []
     for _, row in df.head(max_rows).iterrows():
         tds = []
+        if clickable_site_modal:
+            token = build_site_lookup_token(row)
+            encoded_token = quote(token, safe="")
+            tds.append(
+                f'<td><a class="row-detail-btn" href="?open_site={encoded_token}" target="_self">Detail</a></td>'
+            )
         for c in avail_cols:
             raw_val = row.get(c, "-")
             if c in badge_cols:
@@ -232,26 +274,41 @@ def render_styled_table(
 
 @st.dialog("Detail Validasi Site", width="large")
 def show_site_detail_modal(
-    site_key_label: str,
+    site_token: str,
     df_master_src: pd.DataFrame,
     df_log_src: pd.DataFrame,
     df_atp_src: pd.DataFrame,
 ):
-    if df_master_src.empty:
-        st.info("Data master site tidak tersedia.")
-        return
+    parts = site_token.split("||")
+    q_sys = parts[0].strip() if len(parts) > 0 else ""
+    q_smp = parts[1].strip() if len(parts) > 1 else ""
+    q_site = parts[2].strip() if len(parts) > 2 else ""
 
-    row_m = df_master_src[df_master_src["_site_picker"] == site_key_label]
-    if row_m.empty:
-        st.warning("Detail site tidak ditemukan.")
-        return
-    m = row_m.iloc[0]
+    row_m = pd.DataFrame()
+    if not df_master_src.empty:
+        mask = pd.Series(False, index=df_master_src.index)
+        if q_sys and "System_Key" in df_master_src.columns:
+            mask = mask | (df_master_src["System_Key"].astype(str).str.strip() == q_sys)
+        if q_smp and "SMP_ID" in df_master_src.columns:
+            mask = mask | (df_master_src["SMP_ID"].astype(str).str.strip() == q_smp)
+        if q_site and "Site_ID" in df_master_src.columns:
+            mask = mask | (df_master_src["Site_ID"].astype(str).str.strip() == q_site)
+        row_m = df_master_src[mask]
 
-    site_id = str(m.get("Site_ID", "")).strip()
-    site_name = str(m.get("Site_Name", "")).strip()
-    sys_key = str(m.get("System_Key", "")).strip()
-    smp_id = str(m.get("SMP_ID", "")).strip()
-    region = str(m.get("Region", "")).strip()
+    if not row_m.empty:
+        m = row_m.iloc[0]
+        site_id = str(m.get("Site_ID", "")).strip() or q_site
+        site_name = str(m.get("Site_Name", "")).strip()
+        sys_key = str(m.get("System_Key", "")).strip() or q_sys
+        smp_id = str(m.get("SMP_ID", "")).strip() or q_smp
+        region = str(m.get("Region", "")).strip()
+    else:
+        m = pd.Series(dtype=object)
+        site_id = q_site
+        site_name = ""
+        sys_key = q_sys
+        smp_id = q_smp
+        region = ""
 
     log_site = pd.DataFrame()
     if not df_log_src.empty:
@@ -270,7 +327,7 @@ def show_site_detail_modal(
     if not log_site.empty and "_ts" in log_site.columns and log_site["_ts"].notna().any():
         first_sa = log_site["_ts"].min().strftime("%d %b %Y")
 
-    status_atp_val = str(m.get("Status_ATP", "")).strip()
+    status_atp_val = str(m.get("Status_ATP", "")).strip() if not m.empty else ""
     if not status_atp_val and not df_atp_src.empty:
         mask_atp = pd.Series(False, index=df_atp_src.index)
         if sys_key and "System_Key" in df_atp_src.columns:
@@ -283,7 +340,9 @@ def show_site_detail_modal(
     if not status_atp_val:
         status_atp_val = "-"
 
-    count_rej = str(m.get("Count_Rejection", m.get("Rejection_Count", "0"))).strip() or "0"
+    count_rej = str(m.get("Count_Rejection", m.get("Rejection_Count", "0"))).strip() if not m.empty else "0"
+    if not count_rej:
+        count_rej = "0"
 
     st.markdown(f"### {html.escape(site_id or '-')} — {html.escape(site_name or '-')}")
     st.caption(
@@ -292,9 +351,9 @@ def show_site_detail_modal(
     )
 
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Final Status", str(m.get("Final_Status", m.get("Final_Status_Group", "-"))) or "-")
+    c1.metric("Final Status", (str(m.get("Final_Status", m.get("Final_Status_Group", "-"))) if not m.empty else "-") or "-")
     c2.metric("Status ATP", status_atp_val)
-    c3.metric("Audit Verdict", str(m.get("Audit_Verdict", m.get("Audit_Verdict_Group", "-"))) or "-")
+    c3.metric("Audit Verdict", (str(m.get("Audit_Verdict", m.get("Audit_Verdict_Group", "-"))) if not m.empty else "-") or "-")
     c4.metric("Count Rejection", count_rej)
 
     st.markdown("**Status 10 Item Validasi QC**")
@@ -314,10 +373,11 @@ def show_site_detail_modal(
     left_qc, right_qc = st.columns(2)
     for idx, (label_qc, candidate_cols) in enumerate(qc_items):
         val_qc = "NY"
-        for col_c in candidate_cols:
-            if col_c in m.index and str(m[col_c]).strip():
-                val_qc = str(m[col_c]).strip()
-                break
+        if not m.empty:
+            for col_c in candidate_cols:
+                if col_c in m.index and str(m[col_c]).strip():
+                    val_qc = str(m[col_c]).strip()
+                    break
         target_col = left_qc if idx % 2 == 0 else right_qc
         target_col.markdown(
             f"""
@@ -720,6 +780,7 @@ if st.session_state["active_tab"] == "log":
         ],
         badge_cols={"Item_Kategori", "Status_Validasi"},
         max_rows=limit_rows,
+        clickable_site_modal=True,
     )
 
 # --- 2. TAB MASTER VALIDASI (Master_Validasi_Site) ---
@@ -811,26 +872,6 @@ elif st.session_state["active_tab"] == "master":
         if filter_av:
             df_master_table = df_master_table[df_master_table["Audit_Verdict_Group"].isin(filter_av)]
 
-    if not df_master_table.empty:
-        df_picker = df_master_table.copy()
-        df_picker["_site_picker"] = (
-            df_picker.get("Site_ID", "").astype(str).str.strip()
-            + " — "
-            + df_picker.get("Site_Name", "").astype(str).str.strip()
-            + " ("
-            + df_picker.get("System_Key", "").astype(str).str.strip()
-            + ")"
-        )
-        p_col1, p_col2 = st.columns([3.5, 1.2], vertical_alignment="bottom")
-        with p_col1:
-            selected_site_pick = st.selectbox(
-                "Pilih Site untuk lihat detail 10 item QC & riwayat log:",
-                options=df_picker["_site_picker"].tolist(),
-            )
-        with p_col2:
-            if st.button("🔍 Lihat Detail Site", use_container_width=True):
-                show_site_detail_modal(selected_site_pick, df_picker, df_sa_all, df_atp_clean)
-
     render_styled_table(
         df_master_table,
         columns=[
@@ -855,6 +896,7 @@ elif st.session_state["active_tab"] == "master":
             "Audit_Verdict_Group",
         },
         max_rows=limit_rows,
+        clickable_site_modal=True,
     )
 
 # --- 3. TAB RIWAYAT ATP (Log_ATP_History) ---
@@ -935,4 +977,14 @@ else:
         ],
         badge_cols={"Status_ATP", "Event_Type"},
         max_rows=limit_rows,
+        clickable_site_modal=True,
     )
+
+
+# ==============================================================================
+# TRIGGER POP-UP MODAL SAAT TOMBOL "DETAIL" DI BARIS TABEL DIPENCET
+# ==============================================================================
+open_site_param = st.query_params.get("open_site")
+if open_site_param:
+    st.query_params.pop("open_site", None)
+    show_site_detail_modal(str(open_site_param), df_master_clean, df_sa_all, df_atp_clean)
