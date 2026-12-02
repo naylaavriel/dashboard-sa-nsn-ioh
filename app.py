@@ -230,6 +230,118 @@ def render_styled_table(
         st.caption(f"Menampilkan {max_rows} dari {len(df)} baris.")
 
 
+@st.dialog("Detail Validasi Site", width="large")
+def show_site_detail_modal(
+    site_key_label: str,
+    df_master_src: pd.DataFrame,
+    df_log_src: pd.DataFrame,
+    df_atp_src: pd.DataFrame,
+):
+    if df_master_src.empty:
+        st.info("Data master site tidak tersedia.")
+        return
+
+    row_m = df_master_src[df_master_src["_site_picker"] == site_key_label]
+    if row_m.empty:
+        st.warning("Detail site tidak ditemukan.")
+        return
+    m = row_m.iloc[0]
+
+    site_id = str(m.get("Site_ID", "")).strip()
+    site_name = str(m.get("Site_Name", "")).strip()
+    sys_key = str(m.get("System_Key", "")).strip()
+    smp_id = str(m.get("SMP_ID", "")).strip()
+    region = str(m.get("Region", "")).strip()
+
+    log_site = pd.DataFrame()
+    if not df_log_src.empty:
+        mask_log = pd.Series(False, index=df_log_src.index)
+        if sys_key and "System_Key" in df_log_src.columns:
+            mask_log = mask_log | (df_log_src["System_Key"].astype(str).str.strip() == sys_key)
+        if smp_id and "SMP_ID" in df_log_src.columns:
+            mask_log = mask_log | (df_log_src["SMP_ID"].astype(str).str.strip() == smp_id)
+        if site_id and "Site_ID" in df_log_src.columns:
+            mask_log = mask_log | (df_log_src["Site_ID"].astype(str).str.strip() == site_id)
+        log_site = df_log_src[mask_log].copy()
+        if "_ts" in log_site.columns:
+            log_site = log_site.sort_values("_ts", ascending=False)
+
+    first_sa = "-"
+    if not log_site.empty and "_ts" in log_site.columns and log_site["_ts"].notna().any():
+        first_sa = log_site["_ts"].min().strftime("%d %b %Y")
+
+    status_atp_val = str(m.get("Status_ATP", "")).strip()
+    if not status_atp_val and not df_atp_src.empty:
+        mask_atp = pd.Series(False, index=df_atp_src.index)
+        if sys_key and "System_Key" in df_atp_src.columns:
+            mask_atp = mask_atp | (df_atp_src["System_Key"].astype(str).str.strip() == sys_key)
+        if smp_id and "SMP_ID" in df_atp_src.columns:
+            mask_atp = mask_atp | (df_atp_src["SMP_ID"].astype(str).str.strip() == smp_id)
+        atp_site = df_atp_src[mask_atp]
+        if not atp_site.empty and "Status_ATP" in atp_site.columns:
+            status_atp_val = str(atp_site["Status_ATP"].dropna().iloc[-1]).strip()
+    if not status_atp_val:
+        status_atp_val = "-"
+
+    count_rej = str(m.get("Count_Rejection", m.get("Rejection_Count", "0"))).strip() or "0"
+
+    st.markdown(f"### {html.escape(site_id or '-')} — {html.escape(site_name or '-')}")
+    st.caption(
+        f"{html.escape(region or '-')} · {html.escape(sys_key or '-')} · "
+        f"{html.escape(smp_id or '-')} · Aksi SA pertama: {html.escape(first_sa)}"
+    )
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Final Status", str(m.get("Final_Status", m.get("Final_Status_Group", "-"))) or "-")
+    c2.metric("Status ATP", status_atp_val)
+    c3.metric("Audit Verdict", str(m.get("Audit_Verdict", m.get("Audit_Verdict_Group", "-"))) or "-")
+    c4.metric("Count Rejection", count_rej)
+
+    st.markdown("**Status 10 Item Validasi QC**")
+    qc_items = [
+        ("01. Review SA (Ground)", ["01_Review_SA_Ground", "01. Review SA (Ground)"]),
+        ("02. Review SA (Tower)", ["02_Review_SA_Tower", "02. Review SA (Tower)"]),
+        ("03. Review NDB", ["03_Review_NDB", "03. Review NDB"]),
+        ("04. Review ABD", ["04_Review_ABD", "04. Review ABD"]),
+        ("05. Review SID", ["05_Review_SID", "05. Review SID"]),
+        ("06. Validasi TSSR", ["06_Validasi_TSSR", "06. Validasi TSSR"]),
+        ("07. NETGear MOS", ["07_NETGear_MOS", "07. NETGear MOS"]),
+        ("08. NETGear ATF Basic", ["08_NETGear_ATF_Basic", "08. NETGear ATF Basic"]),
+        ("09. NETGear ATF Redeploy", ["09_NETGear_ATF_Redeploy", "09. NETGear ATF Redeploy"]),
+        ("10. NETGear ATF Additional", ["10_NETGear_ATF_Additional", "10. NETGear ATF Additional"]),
+    ]
+
+    left_qc, right_qc = st.columns(2)
+    for idx, (label_qc, candidate_cols) in enumerate(qc_items):
+        val_qc = "NY"
+        for col_c in candidate_cols:
+            if col_c in m.index and str(m[col_c]).strip():
+                val_qc = str(m[col_c]).strip()
+                break
+        target_col = left_qc if idx % 2 == 0 else right_qc
+        target_col.markdown(
+            f"""
+            <div style="display:flex;justify-content:space-between;align-items:center;
+                        padding:6px 10px;border-bottom:1px solid #f1f5f9;font-size:12px;">
+                <span>{html.escape(label_qc)}</span>
+                <span>{make_badge(val_qc)}</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    st.markdown(f"**Riwayat Log_Daily_Activity ({len(log_site)})**")
+    if log_site.empty:
+        st.info("Belum ada riwayat log untuk site ini.")
+    else:
+        render_styled_table(
+            log_site,
+            columns=["Timestamp", "Email_Validator", "Item_Validasi", "Status_Validasi", "Catatan_Revisi"],
+            badge_cols={"Status_Validasi"},
+            max_rows=10,
+        )
+
+
 # ==============================================================================
 # SIDEBAR KONTROL
 # ==============================================================================
@@ -698,6 +810,26 @@ elif st.session_state["active_tab"] == "master":
             df_master_table = df_master_table[df_master_table["Final_Status_Group"].isin(filter_fs)]
         if filter_av:
             df_master_table = df_master_table[df_master_table["Audit_Verdict_Group"].isin(filter_av)]
+
+    if not df_master_table.empty:
+        df_picker = df_master_table.copy()
+        df_picker["_site_picker"] = (
+            df_picker.get("Site_ID", "").astype(str).str.strip()
+            + " — "
+            + df_picker.get("Site_Name", "").astype(str).str.strip()
+            + " ("
+            + df_picker.get("System_Key", "").astype(str).str.strip()
+            + ")"
+        )
+        p_col1, p_col2 = st.columns([3.5, 1.2], vertical_alignment="bottom")
+        with p_col1:
+            selected_site_pick = st.selectbox(
+                "Pilih Site untuk lihat detail 10 item QC & riwayat log:",
+                options=df_picker["_site_picker"].tolist(),
+            )
+        with p_col2:
+            if st.button("🔍 Lihat Detail Site", use_container_width=True):
+                show_site_detail_modal(selected_site_pick, df_picker, df_sa_all, df_atp_clean)
 
     render_styled_table(
         df_master_table,
