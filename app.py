@@ -376,42 +376,50 @@ def show_site_detail_modal(
         )
 
 
-def render_instant_site_modal_trigger(df_rows: pd.DataFrame, trigger_key: str):
-    """Memicu pop-up detail site secara instan begitu site dipilih/diubah."""
-    if df_rows.empty:
+def render_clickable_grid_table(
+    df: pd.DataFrame,
+    columns: list[str],
+    max_rows: int = 15,
+    grid_key: str = "grid_tbl",
+):
+    """Tabel grid bawaan Streamlit: klik langsung 1 baris untuk buka pop-up detail."""
+    avail_cols = [c for c in columns if c in df.columns]
+    if df.empty or not avail_cols:
+        st.info("Tidak ada data untuk ditampilkan pada tabel ini.")
         return
 
-    options_map = {}
-    labels = [""]
-    for idx, r in df_rows.reset_index(drop=True).iterrows():
-        sid = str(r.get("Site_ID", "")).strip()
-        sname = str(r.get("Site_Name", "")).strip()
-        skey = str(r.get("System_Key", "")).strip()
-        smp = str(r.get("SMP_ID", "")).strip()
-        lbl = f"{idx + 1}. {sid or '-'} | {sname or skey or smp or '-'}"
-        labels.append(lbl)
-        options_map[lbl] = {
-            "Site_ID": sid,
-            "Site_Name": sname,
-            "System_Key": skey,
-            "SMP_ID": smp,
-            "Region": str(r.get("Region", "")).strip(),
-        }
+    sliced_df = df.head(max_rows).reset_index(drop=True)
+    display_df = sliced_df[avail_cols].astype(str)
 
-    def _on_pick():
-        picked_lbl = st.session_state.get(trigger_key, "")
-        if picked_lbl and picked_lbl in options_map:
-            st.session_state["_pending_modal_site"] = options_map[picked_lbl]
-            st.session_state[trigger_key] = ""
-
-    st.selectbox(
-        "Pilih Site untuk buka Pop-Up Detail:",
-        options=labels,
-        index=0,
-        key=trigger_key,
-        on_change=_on_pick,
-        format_func=lambda x: "— Klik / pilih site untuk buka detail —" if x == "" else x,
+    st.caption("Klik salah satu baris pada tabel di bawah untuk langsung membuka detail site.")
+    event = st.dataframe(
+        display_df,
+        use_container_width=True,
+        hide_index=True,
+        on_select="rerun",
+        selection_mode="single-row",
+        key=grid_key,
     )
+
+    selected_rows = event.selection.rows if (event and event.selection) else []
+    if selected_rows:
+        row_idx = selected_rows[0]
+        picked = sliced_df.iloc[row_idx]
+        show_site_detail_modal(
+            {
+                "Site_ID": str(picked.get("Site_ID", "")).strip(),
+                "Site_Name": str(picked.get("Site_Name", "")).strip(),
+                "System_Key": str(picked.get("System_Key", "")).strip(),
+                "SMP_ID": str(picked.get("SMP_ID", "")).strip(),
+                "Region": str(picked.get("Region", "")).strip(),
+            },
+            df_master_clean,
+            df_sa_all,
+            df_atp_clean,
+        )
+
+    if len(df) > max_rows:
+        st.caption(f"Menampilkan {max_rows} dari {len(df)} baris.")
 
 
 # ==============================================================================
@@ -846,8 +854,7 @@ if st.session_state["active_tab"] == "log":
         else:
             st.info("Belum ada data item validasi.")
 
-    render_instant_site_modal_trigger(df_log_view.head(limit_rows), "pick_modal_log")
-    render_styled_table(
+    render_clickable_grid_table(
         df_log_view,
         columns=[
             "Log_ID",
@@ -863,8 +870,8 @@ if st.session_state["active_tab"] == "log":
             "Status_Validasi",
             "Catatan_Revisi",
         ],
-        badge_cols={"Item_Kategori", "Status_Validasi"},
         max_rows=limit_rows,
+        grid_key="grid_log",
     )
 
 # --- 2. TAB MASTER VALIDASI (Master_Validasi_Site) ---
@@ -968,8 +975,7 @@ elif st.session_state["active_tab"] == "master":
                 df_master_table["Audit_Verdict_Group"].isin(filter_av)
             ]
 
-    render_instant_site_modal_trigger(df_master_table.head(limit_rows), "pick_modal_master")
-    render_styled_table(
+    render_clickable_grid_table(
         df_master_table,
         columns=[
             "Region",
@@ -985,14 +991,8 @@ elif st.session_state["active_tab"] == "master":
             "Last_Validator_Email",
             "Audit_Verdict_Group",
         ],
-        badge_cols={
-            "01_Review_SA_Ground",
-            "02_Review_SA_Tower",
-            "Final_Status_Group",
-            "Final_Status",
-            "Audit_Verdict_Group",
-        },
         max_rows=limit_rows,
+        grid_key="grid_master",
     )
 
 # --- 3. TAB RIWAYAT ATP (Log_ATP_History) ---
@@ -1063,8 +1063,7 @@ else:
         else:
             st.info("Belum ada data Status ATP.")
 
-    render_instant_site_modal_trigger(df_atp_view.head(limit_rows), "pick_modal_atp")
-    render_styled_table(
+    render_clickable_grid_table(
         df_atp_view,
         columns=[
             "Timestamp",
@@ -1076,14 +1075,6 @@ else:
             "Status_ATP",
             "Event_Type",
         ],
-        badge_cols={"Status_ATP", "Event_Type"},
         max_rows=limit_rows,
+        grid_key="grid_atp",
     )
-
-
-# ==============================================================================
-# TRIGGER POP-UP MODAL SAAT SITE DIPILIH
-# ==============================================================================
-pending_modal = st.session_state.pop("_pending_modal_site", None)
-if isinstance(pending_modal, dict):
-    show_site_detail_modal(pending_modal, df_master_clean, df_sa_all, df_atp_clean)
