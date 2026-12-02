@@ -1,10 +1,12 @@
 import html
+import json
 import os
 import re
 from datetime import timedelta
 import pandas as pd
 import plotly.express as px
 import streamlit as st
+import streamlit.components.v1 as components
 from google.auth.transport.requests import Request
 from google.oauth2 import service_account
 from google.oauth2.credentials import Credentials
@@ -376,50 +378,173 @@ def show_site_detail_modal(
         )
 
 
-def render_clickable_grid_table(
+def render_clean_clickable_table(
     df: pd.DataFrame,
     columns: list[str],
+    badge_cols: set[str] = None,
     max_rows: int = 15,
-    grid_key: str = "grid_tbl",
+    component_key: str = "clean_tbl",
 ):
-    """Tabel grid bawaan Streamlit: klik langsung 1 baris untuk buka pop-up detail."""
+    """
+    Tabel HTML bergaya bersih tanpa checkbox grid bawaan:
+    klik langsung baris mana pun untuk membuka pop-up detail site.
+    """
+    badge_cols = badge_cols or set()
     avail_cols = [c for c in columns if c in df.columns]
     if df.empty or not avail_cols:
         st.info("Tidak ada data untuk ditampilkan pada tabel ini.")
         return
 
-    sliced_df = df.head(max_rows).reset_index(drop=True)
-    display_df = sliced_df[avail_cols].astype(str)
+    rows_slice = df.head(max_rows).reset_index(drop=True)
+    th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
 
-    st.caption("Klik salah satu baris pada tabel di bawah untuk langsung membuka detail site.")
-    event = st.dataframe(
-        display_df,
-        use_container_width=True,
-        hide_index=True,
-        on_select="rerun",
-        selection_mode="single-row",
-        key=grid_key,
-    )
+    tr_list = []
+    for idx, row in rows_slice.iterrows():
+        payload = {
+            "Site_ID": str(row.get("Site_ID", "")).strip(),
+            "Site_Name": str(row.get("Site_Name", "")).strip(),
+            "System_Key": str(row.get("System_Key", "")).strip(),
+            "SMP_ID": str(row.get("SMP_ID", "")).strip(),
+            "Region": str(row.get("Region", "")).strip(),
+        }
+        payload_json = html.escape(json.dumps(payload), quote=True)
 
-    selected_rows = event.selection.rows if (event and event.selection) else []
-    if selected_rows:
-        row_idx = selected_rows[0]
-        picked = sliced_df.iloc[row_idx]
-        show_site_detail_modal(
-            {
-                "Site_ID": str(picked.get("Site_ID", "")).strip(),
-                "Site_Name": str(picked.get("Site_Name", "")).strip(),
-                "System_Key": str(picked.get("System_Key", "")).strip(),
-                "SMP_ID": str(picked.get("SMP_ID", "")).strip(),
-                "Region": str(picked.get("Region", "")).strip(),
-            },
-            df_master_clean,
-            df_sa_all,
-            df_atp_clean,
+        tds = []
+        for c in avail_cols:
+            raw_val = row.get(c, "-")
+            if c in badge_cols:
+                tds.append(f"<td>{make_badge(raw_val)}</td>")
+            else:
+                tds.append(
+                    f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>"
+                )
+        tr_list.append(
+            f'<tr class="clickable-site-row" data-site="{payload_json}">{"".join(tds)}</tr>'
         )
 
+    row_count = len(rows_slice)
+    est_height = min(640, max(180, 52 + row_count * 42))
+
+    widget_html = f"""
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <meta charset="utf-8" />
+    <style>
+      body {{
+        margin: 0;
+        padding: 2px;
+        font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: transparent;
+      }}
+      .clean-tbl-card {{
+        background: #ffffff;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        overflow-x: auto;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+      }}
+      table {{
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+        color: #0f172a;
+      }}
+      thead th {{
+        text-align: left;
+        padding: 10px 12px;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.02em;
+        color: #475569;
+        background: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+        white-space: nowrap;
+      }}
+      tbody tr.clickable-site-row {{
+        cursor: pointer;
+        transition: background-color 0.12s ease;
+      }}
+      tbody tr.clickable-site-row:hover {{
+        background-color: #eff6ff;
+      }}
+      tbody td {{
+        padding: 9px 12px;
+        border-bottom: 1px solid #f1f5f9;
+        white-space: nowrap;
+        vertical-align: middle;
+      }}
+      tbody tr:last-child td {{
+        border-bottom: none;
+      }}
+      .pill {{
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.35;
+      }}
+      .pill-ok {{
+        background: #dcfce7;
+        color: #15803d;
+        border: 1px solid #bbf7d0;
+      }}
+      .pill-bad {{
+        background: #fee2e2;
+        color: #b91c1c;
+        border: 1px solid #fecaca;
+      }}
+      .pill-info {{
+        background: #dbeafe;
+        color: #1d4ed8;
+        border: 1px solid #bfdbfe;
+      }}
+      .pill-warn {{
+        background: #fef3c7;
+        color: #b45309;
+        border: 1px solid #fde68a;
+      }}
+    </style>
+    </head>
+    <body>
+      <div class="clean-tbl-card">
+        <table>
+          <thead><tr>{th_html}</tr></thead>
+          <tbody>{"".join(tr_list)}</tbody>
+        </table>
+      </div>
+      <script>
+        (function() {{
+          const rows = document.querySelectorAll("tr.clickable-site-row");
+          rows.forEach((tr) => {{
+            tr.addEventListener("click", () => {{
+              const raw = tr.getAttribute("data-site");
+              if (!raw) return;
+              try {{
+                const parsed = JSON.parse(raw);
+                const params = new URLSearchParams();
+                params.set("site_key", parsed.System_Key || "");
+                params.set("site_smp", parsed.SMP_ID || "");
+                params.set("site_id", parsed.Site_ID || "");
+                params.set("site_name", parsed.Site_Name || "");
+                params.set("site_region", parsed.Region || "");
+                const topWin = window.parent || window;
+                const nextUrl = topWin.location.pathname + "?" + params.toString();
+                topWin.history.replaceState({{}}, "", nextUrl);
+                topWin.location.reload();
+              }} catch (e) {{}}
+            }});
+          }});
+        }})();
+      </script>
+    </body>
+    </html>
+    """
+
+    components.html(widget_html, height=est_height, scrolling=True)
     if len(df) > max_rows:
-        st.caption(f"Menampilkan {max_rows} dari {len(df)} baris.")
+        st.caption(f"Menampilkan {max_rows} dari {len(df)} baris. Klik baris untuk melihat detail site.")
 
 
 # ==============================================================================
@@ -854,7 +979,7 @@ if st.session_state["active_tab"] == "log":
         else:
             st.info("Belum ada data item validasi.")
 
-    render_clickable_grid_table(
+    render_clean_clickable_table(
         df_log_view,
         columns=[
             "Log_ID",
@@ -870,8 +995,9 @@ if st.session_state["active_tab"] == "log":
             "Status_Validasi",
             "Catatan_Revisi",
         ],
+        badge_cols={"Item_Kategori", "Status_Validasi"},
         max_rows=limit_rows,
-        grid_key="grid_log",
+        component_key="tbl_log",
     )
 
 # --- 2. TAB MASTER VALIDASI (Master_Validasi_Site) ---
@@ -975,7 +1101,7 @@ elif st.session_state["active_tab"] == "master":
                 df_master_table["Audit_Verdict_Group"].isin(filter_av)
             ]
 
-    render_clickable_grid_table(
+    render_clean_clickable_table(
         df_master_table,
         columns=[
             "Region",
@@ -991,8 +1117,15 @@ elif st.session_state["active_tab"] == "master":
             "Last_Validator_Email",
             "Audit_Verdict_Group",
         ],
+        badge_cols={
+            "01_Review_SA_Ground",
+            "02_Review_SA_Tower",
+            "Final_Status_Group",
+            "Final_Status",
+            "Audit_Verdict_Group",
+        },
         max_rows=limit_rows,
-        grid_key="grid_master",
+        component_key="tbl_master",
     )
 
 # --- 3. TAB RIWAYAT ATP (Log_ATP_History) ---
@@ -1063,7 +1196,7 @@ else:
         else:
             st.info("Belum ada data Status ATP.")
 
-    render_clickable_grid_table(
+    render_clean_clickable_table(
         df_atp_view,
         columns=[
             "Timestamp",
@@ -1075,6 +1208,27 @@ else:
             "Status_ATP",
             "Event_Type",
         ],
+        badge_cols={"Status_ATP", "Event_Type"},
         max_rows=limit_rows,
-        grid_key="grid_atp",
+        component_key="tbl_atp",
     )
+
+
+# ==============================================================================
+# TRIGGER POP-UP MODAL SAAT BARIS DI TABEL BERSIH DIKLIK
+# ==============================================================================
+qp_site_id = st.query_params.get("site_id", "")
+qp_site_key = st.query_params.get("site_key", "")
+qp_site_smp = st.query_params.get("site_smp", "")
+
+if any([qp_site_id, qp_site_key, qp_site_smp]):
+    clicked_info = {
+        "Site_ID": str(qp_site_id).strip(),
+        "Site_Name": str(st.query_params.get("site_name", "")).strip(),
+        "System_Key": str(qp_site_key).strip(),
+        "SMP_ID": str(qp_site_smp).strip(),
+        "Region": str(st.query_params.get("site_region", "")).strip(),
+    }
+    for k in ["site_id", "site_name", "site_key", "site_smp", "site_region"]:
+        st.query_params.pop(k, None)
+    show_site_detail_modal(clicked_info, df_master_clean, df_sa_all, df_atp_clean)
