@@ -1094,7 +1094,7 @@ st.markdown(
     <div class="nsn-header-card">
         <div>
             <div class="nsn-header-title">Dashboard Review Log Activity PIC PUSAT | NSN - IOH</div>
-            <div class="nsn-header-sub">Log_Daily_Activity · Master_Validasi_Site · Log_ATP_History</div>
+            <div class="nsn-header-sub"></div>
         </div>
         <div class="nsn-header-badge">PIC PUSAT · SA &amp; ATP</div>
     </div>
