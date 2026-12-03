@@ -1,1270 +1,948 @@
-import html
-import json
-import os
-import re
-from datetime import timedelta
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
 import pandas as pd
-import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 import streamlit.components.v1 as components
-from google.auth.transport.requests import Request
-from google.oauth2 import service_account
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
-from googleapiclient.discovery import build
 
 # ==============================================================================
-# KONFIGURASI HALAMAN & GOOGLE SHEETS
+# KONFIGURASI HALAMAN & KOMPONEN ZERO-RELOAD
 # ==============================================================================
 st.set_page_config(
-    page_title="Monitoring SA Tower & SA Ground",
-    page_icon="📡",
+    page_title="Dashboard PIC Pusat | NSN - IOH",
+    page_icon="📊",
     layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
+_COMPONENT_DIR = Path(__file__).parent / "row_click_component"
+if (_COMPONENT_DIR / "index.html").exists():
+    _row_click_comp = components.declare_component("row_click_comp", path=str(_COMPONENT_DIR))
+else:
+    _row_click_comp = None
 
-def load_css(file_path: str = "style.css"):
-    if os.path.exists(file_path):
-        with open(file_path, "r", encoding="utf-8") as f:
-            st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
-
-
-load_css("style.css")
-
-SCOPES = ["https://www.googleapis.com/auth/spreadsheets.readonly"]
-DEFAULT_SHEET_URL = "https://docs.google.com/spreadsheets/d/17I1icQx6YUcUXI6lsmuqJviqnn9HMqYmgCDYuCrrPCg/edit?usp=sharing"
-TAB_LOG = "Log_Daily_Activity"
-TAB_MASTER = "Master_Validasi_Site"
-TAB_ATP = "Log_ATP_History"
-
-
-# ==============================================================================
-# BIDIRECTIONAL COMPONENT TABEL KLIK BARIS (TANPA RELOAD HALAMAN)
-# ==============================================================================
-_CLICKABLE_TABLE_DIR = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "_row_click_comp"
-)
-os.makedirs(_CLICKABLE_TABLE_DIR, exist_ok=True)
-
-_INDEX_HTML_PATH = os.path.join(_CLICKABLE_TABLE_DIR, "index.html")
-_INDEX_HTML_CONTENT = """<!DOCTYPE html>
-<html>
-<head>
-<meta charset="utf-8" />
+CUSTOM_CSS = """
 <style>
-  * { box-sizing: border-box; }
-  body {
+@import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+
+html, body, [class*="css"] {
+    font-family: 'Plus Jakarta Sans', sans-serif;
+}
+
+.block-container {
+    padding-top: 1.0rem !important;
+    padding-bottom: 2.0rem !important;
+    max-width: 98% !important;
+}
+
+/* Hero Banner Khas */
+.nsn-hero {
+    background: linear-gradient(120deg, #0b3b6e 0%, #125699 65%, #196ec2 100%);
+    color: #ffffff;
+    padding: 14px 20px;
+    border-radius: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 10px;
+    box-shadow: 0 4px 14px rgba(11, 59, 110, 0.14);
+}
+.nsn-hero-title {
+    font-size: 1.12rem;
+    font-weight: 800;
+    letter-spacing: -0.01em;
     margin: 0;
-    padding: 2px;
-    font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    background: transparent;
-  }
-  .tbl-card {
+}
+.nsn-hero-sub {
+    font-size: 0.78rem;
+    opacity: 0.88;
+    margin-top: 2px;
+}
+.nsn-scope-chip {
+    background: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+/* Metric Cards Kompak */
+.kpi-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 11px 14px;
+    height: 100%;
+    transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.kpi-card:hover {
+    border-color: #cbd5e1;
+}
+.kpi-card.kpi-alert {
+    border-color: #fecaca;
+    background: #fffafa;
+}
+.kpi-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+}
+.kpi-label {
+    font-size: 0.70rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: #64748b;
+}
+.kpi-chip {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+}
+.kpi-chip.alert {
+    background: #fee2e2;
+    color: #b91c1c;
+}
+.kpi-val {
+    font-size: 1.45rem;
+    font-weight: 800;
+    color: #0f172a;
+    line-height: 1.2;
+    margin: 4px 0 2px 0;
+}
+.kpi-val.alert {
+    color: #dc2626;
+}
+.kpi-sub {
+    font-size: 0.73rem;
+    color: #64748b;
+}
+.kpi-bar-track {
+    width: 100%;
+    height: 5px;
+    background: #e2e8f0;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 7px;
+}
+.kpi-bar-fill {
+    height: 100%;
+    background: #0284c7;
+    border-radius: 999px;
+}
+
+/* Chart Wrapper */
+.chart-box {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 10px 12px 4px 12px;
+    margin-bottom: 10px;
+}
+.chart-title {
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin: 0;
+}
+.chart-caption {
+    font-size: 0.72rem;
+    color: #64748b;
+    margin-bottom: 4px;
+}
+
+/* Tabel Klik-Baris */
+.table-shell {
     background: #ffffff;
     border: 1px solid #e2e8f0;
     border-radius: 10px;
     overflow-x: auto;
-    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
-  }
-  table {
+}
+.nsn-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12.5px;
-    color: #0f172a;
-  }
-  thead th {
-    text-align: left;
-    padding: 10px 12px;
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.02em;
-    color: #475569;
+    font-size: 0.81rem;
+}
+.nsn-table thead th {
     background: #f8fafc;
+    color: #475569;
+    font-size: 0.71rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    padding: 9px 12px;
+    text-align: left;
     border-bottom: 1px solid #e2e8f0;
     white-space: nowrap;
-  }
-  tbody tr.site-row {
+}
+.nsn-table tbody tr.clickable-row {
     cursor: pointer;
-    transition: background-color 0.12s ease;
-  }
-  tbody tr.site-row:hover {
-    background-color: #eff6ff;
-  }
-  tbody td {
-    padding: 9px 12px;
     border-bottom: 1px solid #f1f5f9;
-    white-space: nowrap;
+    transition: background-color 0.12s ease;
+}
+.nsn-table tbody tr.clickable-row:hover {
+    background-color: #f0f7ff;
+}
+.nsn-table tbody td {
+    padding: 8px 12px;
     vertical-align: middle;
-  }
-  tbody tr:last-child td {
-    border-bottom: none;
-  }
-  .pill {
+    color: #1e293b;
+}
+.cell-primary {
+    font-weight: 700;
+    color: #0f172a;
+    font-size: 0.82rem;
+}
+.cell-secondary {
+    font-size: 0.72rem;
+    color: #64748b;
+    margin-top: 1px;
+}
+
+/* Pill Badges */
+.pill {
     display: inline-block;
-    padding: 2px 8px;
+    padding: 2px 9px;
     border-radius: 999px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.35;
-  }
-  .pill-ok {
+    font-size: 0.70rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+.pill-ok {
     background: #dcfce7;
     color: #15803d;
     border: 1px solid #bbf7d0;
-  }
-  .pill-bad {
+}
+.pill-bad {
     background: #fee2e2;
     color: #b91c1c;
     border: 1px solid #fecaca;
-  }
-  .pill-info {
-    background: #dbeafe;
-    color: #1d4ed8;
-    border: 1px solid #bfdbfe;
-  }
-  .pill-warn {
+}
+.pill-warn {
     background: #fef3c7;
     color: #b45309;
     border: 1px solid #fde68a;
-  }
+}
+.pill-info {
+    background: #dbeafe;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+}
+.pill-neutral {
+    background: #f1f5f9;
+    color: #475569;
+    border: 1px solid #e2e8f0;
+}
+
+/* Rapikan tombol Streamlit */
+div.stButton > button {
+    border-radius: 8px;
+    font-weight: 600;
+    padding-top: 0.32rem;
+    padding-bottom: 0.32rem;
+}
 </style>
-</head>
-<body>
-  <div id="root"></div>
-  <script>
-    (function() {
-      function sendToStreamlit(type, payload) {
-        window.parent.postMessage(Object.assign({
-          isStreamlitMessage: true,
-          type: type
-        }, payload), "*");
-      }
-
-      function setFrameHeight(height) {
-        sendToStreamlit("streamlit:setFrameHeight", { height: height });
-      }
-
-      function setComponentValue(value) {
-        sendToStreamlit("streamlit:setComponentValue", { value: value, dataType: "json" });
-      }
-
-      window.addEventListener("message", function(event) {
-        const data = event.data;
-        if (!data || data.type !== "streamlit:render") return;
-        const args = data.args || {};
-        const root = document.getElementById("root");
-        root.innerHTML = args.html || "";
-
-        const rows = root.querySelectorAll("tr.site-row");
-        rows.forEach(function(tr) {
-          tr.onclick = function() {
-            const raw = tr.getAttribute("data-payload");
-            if (!raw) return;
-            try {
-              const parsed = JSON.parse(raw);
-              parsed._click_seq = Date.now() + "_" + Math.random().toString(36).slice(2, 7);
-              setComponentValue(parsed);
-            } catch (e) {}
-          };
-        });
-
-        const totalH = Math.min(640, Math.max(140, (document.body.scrollHeight || 220) + 12));
-        setFrameHeight(totalH);
-      });
-
-      sendToStreamlit("streamlit:componentReady", { apiVersion: 1 });
-    })();
-  </script>
-</body>
-</html>
 """
+st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
-with open(_INDEX_HTML_PATH, "w", encoding="utf-8") as _f:
-    _f.write(_INDEX_HTML_CONTENT)
 
-_row_click_component = components.declare_component(
-    "clickable_site_table", path=_CLICKABLE_TABLE_DIR
+# ==============================================================================
+# HELPER DATA & FORMAT
+# ==============================================================================
+def get_col(df: pd.DataFrame, candidates: list[str], default: Any = "") -> pd.Series:
+    for col in candidates:
+        if col in df.columns:
+            return df[col]
+    return pd.Series([default] * len(df), index=df.index)
+
+
+def badge_html(text: str) -> str:
+    val = str(text or "").strip()
+    low = val.lower()
+    if not val or val in {"-", "nan", "none"}:
+        return '<span class="pill pill-neutral">-</span>'
+
+    if any(k in low for k in ["approved", "ok", "compliant", "complete", "valid", "done"]):
+        cls = "pill-ok"
+    elif any(k in low for k in ["reject", "revisi", "violation", "bypass", "error", "failed"]):
+        cls = "pill-bad"
+    elif any(k in low for k in ["progress", "review", "pending", "warning", "open", "sa "]):
+        cls = "pill-warn"
+    else:
+        cls = "pill-info"
+    return f'<span class="pill {cls}">{val}</span>'
+
+
+def make_sample_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Fallback data simulasi jika fungsi load Google Sheets belum dihubungkan."""
+    today = date.today()
+    df_log = pd.DataFrame(
+        [
+            {
+                "Timestamp": f"{today - timedelta(days=i)} 14:2{i % 10}:00",
+                "Email_Validator": ["aditya@gmail.com", "citra.dewi@gmail.com", "andi.pratama@gmail.com"][i % 3],
+                "Region": ["CENTRAL JAVA", "JABO", "EAST JAVA", "SUMATRA"][i % 4],
+                "System_Key": f"CP26015NOKIA00{4700 + i}",
+                "SMP_ID": f"SMP-WO-108{7300 + i}",
+                "Site_ID": f"15BTL00{50 + (i % 40)}",
+                "Site_Name": f"SITE_NSN_{100 + (i % 40)}",
+                "Item_Kategori": "SA Ground" if i % 2 == 0 else "SA Tower",
+                "Item_Validasi": "01. Review SA (Ground)" if i % 2 == 0 else "02. Review SA (Tower)",
+                "Status_Validasi": "REJECTED" if i % 5 == 0 else "APPROVED",
+                "Catatan_Revisi": "Perlu update foto grounding & label" if i % 5 == 0 else "-",
+            }
+            for i in range(60)
+        ]
+    )
+
+    df_master = pd.DataFrame(
+        [
+            {
+                "Site_ID": f"15BTL00{50 + i}",
+                "Site_Name": f"SITE_NSN_{100 + i}",
+                "System_Key": f"CP26015NOKIA00{4700 + i}",
+                "SMP_ID": f"SMP-WO-108{7300 + i}",
+                "Region": ["CENTRAL JAVA", "JABO", "EAST JAVA", "SUMATRA"][i % 4],
+                "PIC_Validator": ["aditya@gmail.com", "citra.dewi@gmail.com", "andi.pratama@gmail.com"][i % 3],
+                "Status_Validasi": ["COMPLIANT", "VIOLATION - ILLEGAL BYPASS", "IN PROGRESS"][i % 3],
+                "Status_ATP": ["04. ATP Approved", "03. ATP On Review", "02. ATP Reject"][i % 3],
+                "Reject_Count": i % 3,
+                "Updated_At": f"{today - timedelta(days=i % 14)}",
+            }
+            for i in range(35)
+        ]
+    )
+
+    df_atp = pd.DataFrame(
+        [
+            {
+                "Timestamp": f"{today - timedelta(days=i % 20)} 10:{10 + (i % 45):02d}:00",
+                "Site_ID": f"15BTL00{50 + (i % 35)}",
+                "Site_Name": f"SITE_NSN_{100 + (i % 35)}",
+                "System_Key": f"CP26015NOKIA00{4700 + (i % 35)}",
+                "SMP_ID": f"SMP-WO-108{7300 + (i % 35)}",
+                "Region": ["CENTRAL JAVA", "JABO", "EAST JAVA", "SUMATRA"][i % 4],
+                "Event_Type": ["Submit", "Approved", "Reject"][i % 3],
+                "Status_ATP": ["03. ATP On Review", "04. ATP Approved", "02. ATP Reject"][i % 3],
+                "PIC_Validator": ["aditya@gmail.com", "citra.dewi@gmail.com", "andi.pratama@gmail.com"][i % 3],
+                "Catatan": "Menunggu verifikasi dokumen ATP" if i % 3 != 1 else "Lengkap sesuai checklist",
+            }
+            for i in range(45)
+        ]
+    )
+    return df_log, df_master, df_atp
+
+
+# Ganti fungsi ini dengan loader Google Sheets milikmu sendiri
+@st.cache_data(ttl=120)
+def load_sheets_data() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    return make_sample_data()
+
+
+def apply_global_filters(
+    df: pd.DataFrame,
+    region_val: str,
+    validator_val: str,
+    keyword_val: str,
+    start_dt: date | None,
+    end_dt: date | None,
+) -> pd.DataFrame:
+    if df.empty:
+        return df.copy()
+
+    out = df.copy()
+    region_s = get_col(out, ["Region", "region"], "").astype(str)
+    validator_s = get_col(out, ["Email_Validator", "PIC_Validator", "Validator", "validator"], "").astype(str)
+    sys_key_s = get_col(out, ["System_Key", "system_key"], "").astype(str)
+    smp_id_s = get_col(out, ["SMP_ID", "smp_id"], "").astype(str)
+    site_id_s = get_col(out, ["Site_ID", "site_id"], "").astype(str)
+    site_name_s = get_col(out, ["Site_Name", "site_name"], "").astype(str)
+
+    if region_val and region_val != "Semua Region":
+        out = out[region_s.str.strip().str.upper() == region_val.strip().upper()]
+
+    if validator_val and validator_val != "Semua Validator":
+        out = out[validator_s.str.strip().str.lower() == validator_val.strip().lower()]
+
+    if keyword_val and keyword_val.strip():
+        q = keyword_val.strip().lower()
+        mask = (
+            sys_key_s.loc[out.index].str.lower().str.contains(q, na=False)
+            | smp_id_s.loc[out.index].str.lower().str.contains(q, na=False)
+            | site_id_s.loc[out.index].str.lower().str.contains(q, na=False)
+            | site_name_s.loc[out.index].str.lower().str.contains(q, na=False)
+        )
+        out = out[mask]
+
+    date_col = next(
+        (c for c in ["Timestamp", "timestamp", "Tanggal", "Updated_At", "Aksi_SA_Pertama"] if c in out.columns),
+        None,
+    )
+    if date_col and start_dt and end_dt:
+        parsed = pd.to_datetime(out[date_col], errors="coerce").dt.date
+        valid_mask = parsed.notna()
+        in_range = (parsed >= start_dt) & (parsed <= end_dt)
+        out = out[~valid_mask | in_range]
+
+    return out
+
+
+# ==============================================================================
+# KOMPONEN GRAFIS (KARTU METRIK & GRAFIK HORIZONTAL BERSIH)
+# ==============================================================================
+def render_kpi_cards(cards: list[dict[str, Any]]) -> None:
+    cols = st.columns(len(cards))
+    for col, c in zip(cols, cards):
+        is_alert = bool(c.get("alert", False))
+        card_cls = "kpi-card kpi-alert" if is_alert else "kpi-card"
+        val_cls = "kpi-val alert" if is_alert else "kpi-val"
+        chip_html = ""
+        if c.get("chip"):
+            chip_cls = "kpi-chip alert" if is_alert else "kpi-chip"
+            chip_html = f'<span class="{chip_cls}">{c["chip"]}</span>'
+
+        bar_html = ""
+        if c.get("pct") is not None:
+            pct_clamped = max(0, min(100, int(c["pct"])))
+            bar_html = (
+                f'<div class="kpi-bar-track">'
+                f'<div class="kpi-bar-fill" style="width:{pct_clamped}%;"></div>'
+                f"</div>"
+            )
+
+        with col:
+            st.markdown(
+                f"""
+                <div class="{card_cls}">
+                    <div class="kpi-top">
+                        <span class="kpi-label">{c["label"]}</span>
+                        {chip_html}
+                    </div>
+                    <div class="{val_cls}">{c["value"]}</div>
+                    <div class="kpi-sub">{c.get("sub", "")}</div>
+                    {bar_html}
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+
+def render_horizontal_bar(
+    title: str,
+    caption: str,
+    labels: list[str],
+    values: list[int],
+    colors: list[str],
+    height: int = 165,
+) -> None:
+    if not labels:
+        st.markdown(
+            f'<div class="chart-box"><div class="chart-title">{title}</div>'
+            f'<div class="chart-caption">Tidak ada data untuk filter terpilih.</div></div>',
+            unsafe_allow_html=True,
+        )
+        return
+
+    fig = go.Figure(
+        go.Bar(
+            y=list(reversed(labels)),
+            x=list(reversed(values)),
+            orientation="h",
+            marker=dict(color=list(reversed(colors)), cornerradius=5),
+            text=list(reversed(values)),
+            textposition="outside",
+            cliponaxis=False,
+        )
+    )
+    fig.update_layout(
+        height=height,
+        margin=dict(l=10, r=36, t=6, b=20),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        showlegend=False,
+        xaxis=dict(showgrid=True, gridcolor="#f1f5f9", zeroline=False, tickfont=dict(size=10, color="#64748b")),
+        yaxis=dict(showgrid=False, tickfont=dict(size=11, color="#1e293b")),
+    )
+    st.markdown(
+        f'<div class="chart-box"><div class="chart-title">{title}</div><div class="chart-caption">{caption}</div>',
+        unsafe_allow_html=True,
+    )
+    st.plotly_chart(fig, use_container_width=True, config={"displayModeBar": False, "staticPlot": True})
+    st.markdown("</div>", unsafe_allow_html=True)
+
+
+# ==============================================================================
+# MODAL DETAIL ROW (@st.dialog) & TABEL ZERO-RELOAD
+# ==============================================================================
+@st.dialog("Detail Record Site", width="large")
+def show_row_detail_modal(row_data: dict[str, Any], tab_name: str) -> None:
+    st.caption(f"Sumber Tab: **{tab_name}**")
+    items = list(row_data.items())
+    for i in range(0, len(items), 2):
+        c1, c2 = st.columns(2)
+        k1, v1 = items[i]
+        c1.markdown(f"**{k1}**\n\n`{v1}`")
+        if i + 1 < len(items):
+            k2, v2 = items[i + 1]
+            c2.markdown(f"**{k2}**\n\n`{v2}`")
+        st.divider()
+
+
+def render_compact_table_and_modal(df: pd.DataFrame, tab_key: str, tab_label: str) -> None:
+    if df.empty:
+        st.info("Tidak ada data yang cocok dengan filter saat ini.")
+        return
+
+    c_info, c_size, c_dl = st.columns([4, 1.4, 1.6])
+    page_size = c_size.selectbox(
+        "Baris/hal",
+        options=[10, 15, 25, 50],
+        index=1,
+        key=f"page_size_{tab_key}",
+        label_visibility="collapsed",
+    )
+    page_num = st.session_state.get(f"page_num_{tab_key}", 1)
+    total_rows = len(df)
+    max_page = max(1, (total_rows + page_size - 1) // page_size)
+    page_num = min(page_num, max_page)
+    st.session_state[f"page_num_{tab_key}"] = page_num
+
+    start_idx = (page_num - 1) * page_size
+    end_idx = min(start_idx + page_size, total_rows)
+    page_df = df.iloc[start_idx:end_idx].reset_index(drop=True)
+
+    c_info.markdown(
+        f"**Menampilkan {start_idx + 1}–{end_idx}** dari **{total_rows}** data · *Klik baris untuk detail instan*"
+    )
+    c_dl.download_button(
+        label="⬇ Export CSV",
+        data=df.to_csv(index=False).encode("utf-8"),
+        file_name=f"{tab_key}_{date.today().isoformat()}.csv",
+        mime="text/csv",
+        key=f"dl_{tab_key}",
+        use_container_width=True,
+    )
+
+    # Susun kolom gabungan yang rapi sesuai tab
+    site_id = get_col(page_df, ["Site_ID", "site_id"], "-")
+    site_name = get_col(page_df, ["Site_Name", "site_name"], "")
+    sys_key = get_col(page_df, ["System_Key", "system_key"], "-")
+    smp_id = get_col(page_df, ["SMP_ID", "smp_id"], "-")
+    region = get_col(page_df, ["Region", "region"], "-")
+
+    rows_html: list[str] = []
+    for idx, r in page_df.iterrows():
+        s_id = str(site_id.iloc[idx] or "-")
+        s_nm = str(site_name.iloc[idx] or "")
+        site_cell = f'<div class="cell-primary">{s_id}</div>' + (
+            f'<div class="cell-secondary">{s_nm}</div>' if s_nm else ""
+        )
+        key_cell = (
+            f'<div class="cell-primary">{sys_key.iloc[idx]}</div>'
+            f'<div class="cell-secondary">{smp_id.iloc[idx]}</div>'
+        )
+        reg_cell = f'<span class="cell-primary">{region.iloc[idx]}</span>'
+
+        if tab_key == "log":
+            st_val = str(get_col(page_df, ["Status_Validasi", "Status"], "-").iloc[idx])
+            item_cat = str(get_col(page_df, ["Item_Kategori", "Kategori"], "").iloc[idx])
+            item_val = str(get_col(page_df, ["Item_Validasi", "Item"], "-").iloc[idx])
+            validator = str(get_col(page_df, ["Email_Validator", "PIC_Validator"], "-").iloc[idx])
+            ts_val = str(get_col(page_df, ["Timestamp", "Tanggal"], "-").iloc[idx])
+            note_val = str(get_col(page_df, ["Catatan_Revisi", "Catatan"], "-").iloc[idx])
+
+            item_cell = (
+                f'<div>{badge_html(item_cat)} <span class="cell-primary">{item_val}</span></div>'
+                f'<div class="cell-secondary">{ts_val}</div>'
+            )
+            tds = (
+                f"<td>{site_cell}</td>"
+                f"<td>{key_cell}</td>"
+                f"<td>{reg_cell}</td>"
+                f"<td>{item_cell}</td>"
+                f"<td>{badge_html(st_val)}</td>"
+                f'<td><div class="cell-secondary">{validator}</div><div class="cell-primary">{note_val}</div></td>'
+            )
+        elif tab_key == "master":
+            st_val = str(get_col(page_df, ["Status_Validasi", "Audit_Verdict"], "-").iloc[idx])
+            atp_val = str(get_col(page_df, ["Status_ATP", "ATP_Status"], "-").iloc[idx])
+            rej_val = str(get_col(page_df, ["Reject_Count", "Reject"], "0").iloc[idx])
+            pic_val = str(get_col(page_df, ["PIC_Validator", "Email_Validator"], "-").iloc[idx])
+            tds = (
+                f"<td>{site_cell}</td>"
+                f"<td>{key_cell}</td>"
+                f"<td>{reg_cell}</td>"
+                f"<td>{badge_html(st_val)}</td>"
+                f"<td>{badge_html(atp_val)}</td>"
+                f'<td><span class="cell-primary">{rej_val}x</span><div class="cell-secondary">{pic_val}</div></td>'
+            )
+        else:
+            ev_val = str(get_col(page_df, ["Event_Type", "Status_ATP"], "-").iloc[idx])
+            st_atp = str(get_col(page_df, ["Status_ATP", "Event_Type"], "-").iloc[idx])
+            pic_val = str(get_col(page_df, ["PIC_Validator", "Email_Validator"], "-").iloc[idx])
+            ts_val = str(get_col(page_df, ["Timestamp", "Tanggal"], "-").iloc[idx])
+            note_val = str(get_col(page_df, ["Catatan", "Catatan_Revisi"], "-").iloc[idx])
+            tds = (
+                f"<td>{site_cell}</td>"
+                f"<td>{key_cell}</td>"
+                f"<td>{reg_cell}</td>"
+                f"<td>{badge_html(ev_val)} {badge_html(st_atp)}</td>"
+                f'<td><div class="cell-primary">{pic_val}</div><div class="cell-secondary">{ts_val}</div></td>'
+                f'<td><span class="cell-secondary">{note_val}</span></td>'
+            )
+
+        rows_html.append(f'<tr class="clickable-row" data-row-idx="{idx}">{tds}</tr>')
+
+    if tab_key == "log":
+        headers = ["Site ID / Nama", "System Key / SMP ID", "Region", "Item Validasi & Waktu", "Status", "Validator & Catatan"]
+    elif tab_key == "master":
+        headers = ["Site ID / Nama", "System Key / SMP ID", "Region", "Validasi QC", "Status ATP", "Reject & PIC"]
+    else:
+        headers = ["Site ID / Nama", "System Key / SMP ID", "Region", "Event & Status ATP", "PIC & Waktu", "Catatan"]
+
+    th_html = "".join(f"<th>{h}</th>" for h in headers)
+    table_html = (
+        f'<div class="table-shell" id="shell_{tab_key}">'
+        f'<table class="nsn-table"><thead><tr>{th_html}</tr></thead>'
+        f"<tbody>{''.join(rows_html)}</tbody></table></div>"
+    )
+
+    # Render tabel + listener klik zero-reload
+    if _row_click_comp is not None:
+        st.markdown(table_html, unsafe_allow_html=True)
+        clicked = _row_click_comp(container_id=f"shell_{tab_key}", row_count=len(page_df), key=f"rc_{tab_key}")
+        if isinstance(clicked, dict) and clicked.get("row_idx") is not None:
+            r_idx = int(clicked["row_idx"])
+            token = clicked.get("token")
+            last_token = st.session_state.get(f"last_click_token_{tab_key}")
+            if token and token != last_token and 0 <= r_idx < len(page_df):
+                st.session_state[f"last_click_token_{tab_key}"] = token
+                show_row_detail_modal(page_df.iloc[r_idx].to_dict(), tab_label)
+    else:
+        # Inline bidirectional fallback jika folder row_click_component belum dibuat
+        st.markdown(table_html, unsafe_allow_html=True)
+        inline_html = f"""
+        <script>
+        (function() {{
+            const doc = window.parent.document;
+            const shell = doc.getElementById("shell_{tab_key}");
+            if (!shell) return;
+            const rows = shell.querySelectorAll("tbody tr.clickable-row");
+            rows.forEach((tr) => {{
+                tr.onclick = () => {{
+                    const idx = parseInt(tr.getAttribute("data-row-idx"), 10);
+                    window.parent.postMessage({{
+                        isStreamlitMessage: true,
+                        type: "streamlit:setComponentValue",
+                        value: {{ row_idx: idx, nonce: Date.now() + "_" + Math.random() }}
+                    }}, "*");
+                }};
+            }});
+        }})();
+        </script>
+        """
+        comp_val = components.html(inline_html, height=0)
+        if isinstance(comp_val, dict) and comp_val.get("row_idx") is not None:
+            r_idx = int(comp_val["row_idx"])
+            nonce = comp_val.get("nonce")
+            if nonce and nonce != st.session_state.get(f"last_nonce_{tab_key}") and 0 <= r_idx < len(page_df):
+                st.session_state[f"last_nonce_{tab_key}"] = nonce
+                show_row_detail_modal(page_df.iloc[r_idx].to_dict(), tab_label)
+
+    # Paginasi bawah ringkas
+    p1, p2, p3 = st.columns([1.2, 6, 1.2])
+    if p1.button("← Prev", key=f"prev_{tab_key}", disabled=(page_num <= 1), use_container_width=True):
+        st.session_state[f"page_num_{tab_key}"] = page_num - 1
+        st.rerun()
+    p2.markdown(
+        f"<div style='text-align:center;font-size:0.78rem;color:#64748b;padding-top:6px;'>"
+        f"Halaman <b>{page_num}</b> dari <b>{max_page}</b></div>",
+        unsafe_allow_html=True,
+    )
+    if p3.button("Next →", key=f"next_{tab_key}", disabled=(page_num >= max_page), use_container_width=True):
+        st.session_state[f"page_num_{tab_key}"] = page_num + 1
+        st.rerun()
+
+
+# ==============================================================================
+# MAIN APP
+# ==============================================================================
+df_log_raw, df_master_raw, df_atp_raw = load_sheets_data()
+
+# Kumpulkan opsi filter unik lintas sheet
+all_regions = sorted(
+    {
+        str(x).strip()
+        for df_src in (df_log_raw, df_master_raw, df_atp_raw)
+        for x in get_col(df_src, ["Region", "region"], "").dropna().unique()
+        if str(x).strip()
+    }
+)
+all_validators = sorted(
+    {
+        str(x).strip()
+        for df_src in (df_log_raw, df_master_raw, df_atp_raw)
+        for x in get_col(df_src, ["Email_Validator", "PIC_Validator", "Validator"], "").dropna().unique()
+        if str(x).strip()
+    }
 )
 
+# State tanggal & preset
+today = date.today()
+if "date_range" not in st.session_state:
+    st.session_state.date_range = (today - timedelta(days=30), today)
+if "active_tab" not in st.session_state:
+    st.session_state.active_tab = "log"
 
-# ==============================================================================
-# FUNGSI OTENTIKASI & PENARIKAN DATA GOOGLE SHEETS
-# ==============================================================================
-def get_sheets_service():
-    try:
-        if "gcp_service_account" in st.secrets:
-            sa_info = dict(st.secrets["gcp_service_account"])
-            if "private_key" in sa_info and isinstance(sa_info["private_key"], str):
-                sa_info["private_key"] = sa_info["private_key"].replace("\\n", "\n")
-            creds = service_account.Credentials.from_service_account_info(
-                sa_info, scopes=SCOPES
-            )
-            return build("sheets", "v4", credentials=creds)
-    except Exception:
-        pass
-
-    creds = None
-    if os.path.exists("token.json"):
-        creds = Credentials.from_authorized_user_file("token.json", SCOPES)
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
-            if not os.path.exists("client_secret.json"):
-                raise FileNotFoundError(
-                    "Secrets belum dikonfigurasi dan 'client_secret.json' tidak ditemukan di folder project."
-                )
-            flow = InstalledAppFlow.from_client_secrets_file(
-                "client_secret.json", SCOPES
-            )
-            creds = flow.run_local_server(port=0)
-        with open("token.json", "w") as token:
-            token.write(creds.to_json())
-    return build("sheets", "v4", credentials=creds)
-
-
-def extract_spreadsheet_id(url: str) -> str:
-    match = re.search(r"/spreadsheets/d/([a-zA-Z0-9-_]+)", url)
-    if not match:
-        raise ValueError("Format URL Google Sheets tidak valid.")
-    return match.group(1)
-
-
-@st.cache_data(ttl=60, show_spinner=False)
-def load_sheet_tab(sheet_url: str, tab_name: str, cache_buster: int = 0) -> pd.DataFrame:
-    service = get_sheets_service()
-    spreadsheet_id = extract_spreadsheet_id(sheet_url)
-    result = (
-        service.spreadsheets()
-        .values()
-        .get(spreadsheetId=spreadsheet_id, range=f"'{tab_name}'!A:AZ")
-        .execute()
-    )
-    values = result.get("values", [])
-    if len(values) < 4:
-        return pd.DataFrame()
-
-    raw_headers = [str(h).strip() for h in values[2]]
-    rows = values[4:]
-
-    headers = []
-    seen = {}
-    for idx, h in enumerate(raw_headers):
-        col_name = h if h else f"Col_{idx+1}"
-        if col_name in seen:
-            seen[col_name] += 1
-            col_name = f"{col_name}_{seen[col_name]}"
-        else:
-            seen[col_name] = 0
-        headers.append(col_name)
-
-    normalized_rows = []
-    for r in rows:
-        if not any(str(cell).strip() for cell in r):
-            continue
-        padded = r + [""] * (len(headers) - len(r))
-        normalized_rows.append(padded[: len(headers)])
-
-    return pd.DataFrame(normalized_rows, columns=headers)
-
-
-# ==============================================================================
-# HELPER NORMALISASI, TANGGAL & BADGE
-# ==============================================================================
-def normalize_sa_item(val: str) -> str:
-    v = str(val).strip().lower()
-    if "tower" in v:
-        return "SA Tower"
-    if "ground" in v:
-        return "SA Ground"
-    return str(val).strip()
-
-
-def categorize_final_status(val: str) -> str:
-    v = str(val).strip().upper()
-    if "HOLD" in v or "REVISION" in v:
-        return "HOLD - NEED REVISION"
-    if "INCOMPLETE" in v:
-        return "INCOMPLETE"
-    if "READY" in v:
-        return "READY TO SUBMIT ATP"
-    return "LAINNYA / KOSONG"
-
-
-def categorize_audit_verdict(val: str) -> str:
-    v = str(val).strip()
-    v_upper = v.upper()
-    if v_upper == "COMPLIANT":
-        return "COMPLIANT"
-    if "LEGACY" in v_upper or "PRE-QC" in v_upper:
-        return "LEGACY / PRE-QC GATE"
-    if "NOT SUBMITTED" in v_upper or not v:
-        return "Not Submitted Yet"
-    return v
-
-
-def extract_activity_date(df: pd.DataFrame) -> pd.Series:
-    if df.empty:
-        return pd.Series(dtype="datetime64[ns]")
-    tgl_s = (
-        pd.to_datetime(df["Tgl"], errors="coerce")
-        if "Tgl" in df.columns
-        else pd.Series(pd.NaT, index=df.index)
-    )
-    ts_s = (
-        pd.to_datetime(df["Timestamp"], errors="coerce")
-        if "Timestamp" in df.columns
-        else pd.Series(pd.NaT, index=df.index)
-    )
-    return tgl_s.fillna(ts_s).dt.normalize()
-
-
-def extract_atp_event_date(df: pd.DataFrame) -> pd.Series:
-    if df.empty:
-        return pd.Series(dtype="datetime64[ns]")
-    combined = pd.Series(pd.NaT, index=df.index)
-    for col in ["Actual_Approved_Nokia", "Actual_Submit_Nokia", "Timestamp"]:
-        if col in df.columns:
-            combined = combined.fillna(pd.to_datetime(df[col], errors="coerce"))
-    return combined.dt.normalize()
-
-
-def make_badge(val) -> str:
-    txt = str(val).strip()
-    up = txt.upper()
-    esc = html.escape(txt if txt else "-")
-    if any(k in up for k in ["OK", "APPROVE", "COMPLIANT", "READY"]):
-        return f'<span class="pill pill-ok">{esc}</span>'
-    if any(k in up for k in ["REJECT", "HOLD", "REVISI", "ILLEGAL", "VIOLATION"]):
-        return f'<span class="pill pill-bad">{esc}</span>'
-    if any(k in up for k in ["REVIEW", "SUBMIT", "PROGRESS"]):
-        return f'<span class="pill pill-info">{esc}</span>'
-    return f'<span class="pill pill-warn">{esc}</span>'
-
-
-def render_styled_table(
-    df: pd.DataFrame,
-    columns: list[str],
-    badge_cols: set[str] = None,
-    max_rows: int = 15,
-):
-    badge_cols = badge_cols or set()
-    avail_cols = [c for c in columns if c in df.columns]
-    if df.empty or not avail_cols:
-        st.info("Tidak ada data untuk ditampilkan pada tabel ini.")
-        return
-
-    th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
-    tbody_rows = []
-    for _, row in df.head(max_rows).iterrows():
-        tds = []
-        for c in avail_cols:
-            raw_val = row.get(c, "-")
-            if c in badge_cols:
-                tds.append(f"<td>{make_badge(raw_val)}</td>")
-            else:
-                tds.append(
-                    f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>"
-                )
-        tbody_rows.append("<tr>" + "".join(tds) + "</tr>")
-
-    table_html = (
-        '<div class="tbl-wrap"><table class="styled-tbl"><thead><tr>'
-        + th_html
-        + "</tr></thead><tbody>"
-        + "".join(tbody_rows)
-        + "</tbody></table></div>"
-    )
-    st.markdown(table_html, unsafe_allow_html=True)
-
-    if len(df) > max_rows:
-        st.caption(f"Menampilkan {max_rows} dari {len(df)} baris.")
-
-
-@st.dialog("Detail Validasi Site", width="large")
-def show_site_detail_modal(
-    site_identifier: dict,
-    df_master_src: pd.DataFrame,
-    df_log_src: pd.DataFrame,
-    df_atp_src: pd.DataFrame,
-):
-    q_sys = str(site_identifier.get("System_Key", "")).strip()
-    q_smp = str(site_identifier.get("SMP_ID", "")).strip()
-    q_site = str(site_identifier.get("Site_ID", "")).strip()
-
-    row_m = pd.DataFrame()
-    if not df_master_src.empty:
-        mask = pd.Series(False, index=df_master_src.index)
-        if q_sys and "System_Key" in df_master_src.columns:
-            mask = mask | (df_master_src["System_Key"].astype(str).str.strip() == q_sys)
-        if q_smp and "SMP_ID" in df_master_src.columns:
-            mask = mask | (df_master_src["SMP_ID"].astype(str).str.strip() == q_smp)
-        if q_site and "Site_ID" in df_master_src.columns:
-            mask = mask | (df_master_src["Site_ID"].astype(str).str.strip() == q_site)
-        row_m = df_master_src[mask]
-
-    if not row_m.empty:
-        m = row_m.iloc[0]
-        site_id = str(m.get("Site_ID", "")).strip() or q_site
-        site_name = str(m.get("Site_Name", "")).strip()
-        sys_key = str(m.get("System_Key", "")).strip() or q_sys
-        smp_id = str(m.get("SMP_ID", "")).strip() or q_smp
-        region = str(m.get("Region", "")).strip()
-    else:
-        m = pd.Series(dtype=object)
-        site_id = q_site
-        site_name = str(site_identifier.get("Site_Name", "")).strip()
-        sys_key = q_sys
-        smp_id = q_smp
-        region = str(site_identifier.get("Region", "")).strip()
-
-    log_site = pd.DataFrame()
-    if not df_log_src.empty:
-        mask_log = pd.Series(False, index=df_log_src.index)
-        if sys_key and "System_Key" in df_log_src.columns:
-            mask_log = mask_log | (df_log_src["System_Key"].astype(str).str.strip() == sys_key)
-        if smp_id and "SMP_ID" in df_log_src.columns:
-            mask_log = mask_log | (df_log_src["SMP_ID"].astype(str).str.strip() == smp_id)
-        if site_id and "Site_ID" in df_log_src.columns:
-            mask_log = mask_log | (df_log_src["Site_ID"].astype(str).str.strip() == site_id)
-        log_site = df_log_src[mask_log].copy()
-        if "_ts" in log_site.columns:
-            log_site = log_site.sort_values("_ts", ascending=False)
-
-    first_sa = "-"
-    if not log_site.empty and "_ts" in log_site.columns and log_site["_ts"].notna().any():
-        first_sa = log_site["_ts"].min().strftime("%d %b %Y")
-
-    status_atp_val = str(m.get("Status_ATP", "")).strip() if not m.empty else ""
-    if not status_atp_val and not df_atp_src.empty:
-        mask_atp = pd.Series(False, index=df_atp_src.index)
-        if sys_key and "System_Key" in df_atp_src.columns:
-            mask_atp = mask_atp | (df_atp_src["System_Key"].astype(str).str.strip() == sys_key)
-        if smp_id and "SMP_ID" in df_atp_src.columns:
-            mask_atp = mask_atp | (df_atp_src["SMP_ID"].astype(str).str.strip() == smp_id)
-        atp_site = df_atp_src[mask_atp]
-        if not atp_site.empty and "Status_ATP" in atp_site.columns:
-            status_atp_val = str(atp_site["Status_ATP"].dropna().iloc[-1]).strip()
-    if not status_atp_val:
-        status_atp_val = "-"
-
-    count_rej = (
-        str(m.get("Count_Rejection", m.get("Rejection_Count", "0"))).strip()
-        if not m.empty
-        else "0"
-    )
-    if not count_rej:
-        count_rej = "0"
-
-    st.markdown(f"### {html.escape(site_id or '-')} — {html.escape(site_name or '-')}")
-    st.caption(
-        f"{html.escape(region or '-')} · {html.escape(sys_key or '-')} · "
-        f"{html.escape(smp_id or '-')} · Aksi SA pertama: {html.escape(first_sa)}"
-    )
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric(
-        "Final Status",
-        (str(m.get("Final_Status", m.get("Final_Status_Group", "-"))) if not m.empty else "-")
-        or "-",
-    )
-    c2.metric("Status ATP", status_atp_val)
-    c3.metric(
-        "Audit Verdict",
-        (str(m.get("Audit_Verdict", m.get("Audit_Verdict_Group", "-"))) if not m.empty else "-")
-        or "-",
-    )
-    c4.metric("Count Rejection", count_rej)
-
-    st.markdown("**Status 10 Item Validasi QC**")
-    qc_items = [
-        ("01. Review SA (Ground)", ["01_Review_SA_Ground", "01. Review SA (Ground)"]),
-        ("02. Review SA (Tower)", ["02_Review_SA_Tower", "02. Review SA (Tower)"]),
-        ("03. Review NDB", ["03_Review_NDB", "03. Review NDB"]),
-        ("04. Review ABD", ["04_Review_ABD", "04. Review ABD"]),
-        ("05. Review SID", ["05_Review_SID", "05. Review SID"]),
-        ("06. Validasi TSSR", ["06_Validasi_TSSR", "06. Validasi TSSR"]),
-        ("07. NETGear MOS", ["07_NETGear_MOS", "07. NETGear MOS"]),
-        ("08. NETGear ATF Basic", ["08_NETGear_ATF_Basic", "08. NETGear ATF Basic"]),
-        ("09. NETGear ATF Redeploy", ["09_NETGear_ATF_Redeploy", "09. NETGear ATF Redeploy"]),
-        (
-            "10. NETGear ATF Additional",
-            ["10_NETGear_ATF_Additional", "10. NETGear ATF Additional"],
-        ),
-    ]
-
-    left_qc, right_qc = st.columns(2)
-    for idx, (label_qc, candidate_cols) in enumerate(qc_items):
-        val_qc = "NY"
-        if not m.empty:
-            for col_c in candidate_cols:
-                if col_c in m.index and str(m[col_c]).strip():
-                    val_qc = str(m[col_c]).strip()
-                    break
-        target_col = left_qc if idx % 2 == 0 else right_qc
-        qc_row_html = (
-            '<div style="display:flex;justify-content:space-between;align-items:center;'
-            'padding:6px 10px;border-bottom:1px solid #f1f5f9;font-size:12px;">'
-            f"<span>{html.escape(label_qc)}</span><span>{make_badge(val_qc)}</span></div>"
-        )
-        target_col.markdown(qc_row_html, unsafe_allow_html=True)
-
-    st.markdown(f"**Riwayat Log_Daily_Activity ({len(log_site)})**")
-    if log_site.empty:
-        st.info("Belum ada riwayat log untuk site ini.")
-    else:
-        render_styled_table(
-            log_site,
-            columns=[
-                "Timestamp",
-                "Email_Validator",
-                "Item_Validasi",
-                "Status_Validasi",
-                "Catatan_Revisi",
-            ],
-            badge_cols={"Status_Validasi"},
-            max_rows=10,
-        )
-
-
-def render_row_clickable_badge_table(
-    df: pd.DataFrame,
-    columns: list[str],
-    badge_cols: set[str] = None,
-    max_rows: int = 15,
-    component_key: str = "row_tbl",
-):
-    badge_cols = badge_cols or set()
-    avail_cols = [c for c in columns if c in df.columns]
-    if df.empty or not avail_cols:
-        st.info("Tidak ada data untuk ditampilkan pada tabel ini.")
-        return
-
-    rows_slice = df.head(max_rows).reset_index(drop=True)
-    th_html = "".join(f"<th>{html.escape(c)}</th>" for c in avail_cols)
-
-    tr_list = []
-    for _, row in rows_slice.iterrows():
-        payload_dict = {
-            "Site_ID": str(row.get("Site_ID", "")).strip(),
-            "Site_Name": str(row.get("Site_Name", "")).strip(),
-            "System_Key": str(row.get("System_Key", "")).strip(),
-            "SMP_ID": str(row.get("SMP_ID", "")).strip(),
-            "Region": str(row.get("Region", "")).strip(),
-        }
-        payload_json = json.dumps(payload_dict)
-        tds = []
-        for c in avail_cols:
-            raw_val = row.get(c, "-")
-            if c in badge_cols:
-                tds.append(f"<td>{make_badge(raw_val)}</td>")
-            else:
-                tds.append(
-                    f"<td>{html.escape(str(raw_val) if str(raw_val).strip() else '-')}</td>"
-                )
-        tr_list.append(
-            f'<tr class="site-row" data-payload="{html.escape(payload_json, quote=True)}">{"".join(tds)}</tr>'
-        )
-
-    card_html = (
-        '<div class="tbl-card"><table><thead><tr>'
-        + th_html
-        + "</tr></thead><tbody>"
-        + "".join(tr_list)
-        + "</tbody></table></div>"
-    )
-
-    clicked = _row_click_component(html=card_html, key=component_key, default=None)
-    if isinstance(clicked, dict):
-        seq = clicked.get("_click_seq")
-        last_seq_key = f"_last_seq_{component_key}"
-        if seq and st.session_state.get(last_seq_key) != seq:
-            st.session_state[last_seq_key] = seq
-            st.session_state["_open_site_modal"] = {
-                "Site_ID": clicked.get("Site_ID", ""),
-                "Site_Name": clicked.get("Site_Name", ""),
-                "System_Key": clicked.get("System_Key", ""),
-                "SMP_ID": clicked.get("SMP_ID", ""),
-                "Region": clicked.get("Region", ""),
-            }
-            st.rerun()
-
-    if len(df) > max_rows:
-        st.caption(f"Menampilkan {max_rows} dari {len(df)} baris.")
-
-
-# ==============================================================================
-# SIDEBAR KONTROL
-# ==============================================================================
-if "cache_buster" not in st.session_state:
-    st.session_state.cache_buster = 0
-
-st.sidebar.header("⚙️ Sumber Data")
-sheet_url = st.sidebar.text_input("Link Google Sheets:", value=DEFAULT_SHEET_URL)
-
-if st.sidebar.button("🔄 Refresh Data Sekarang", use_container_width=True):
-    st.session_state.cache_buster += 1
-    st.rerun()
-
-st.sidebar.caption(f"Sumber Tab:\n- `{TAB_LOG}`\n- `{TAB_MASTER}`\n- `{TAB_ATP}`")
-
-
-# ==============================================================================
-# BANNER & PENARIKAN DATA
-# ==============================================================================
+# Hero banner kompak
 st.markdown(
-    '<div class="top-hero-banner"><div class="top-hero-title">Dashboard Review Log Activity PIC PUSAT | NSN - IOH</div><div class="top-hero-subtitle"></div></div>',
+    """
+    <div class="nsn-hero">
+        <div>
+            <div class="nsn-hero-title">Dashboard Review Log Activity PIC PUSAT | NSN – IOH</div>
+            <div class="nsn-hero-sub">Log_Daily_Activity · Master_Validasi_Site · Log_ATP_History</div>
+        </div>
+        <div class="nsn-scope-chip">NSN – IOH QC &amp; ATP</div>
+    </div>
+    """,
     unsafe_allow_html=True,
 )
 
-try:
-    with st.spinner("Mengambil data dari Google Sheets..."):
-        df_log_raw = load_sheet_tab(sheet_url.strip(), TAB_LOG, st.session_state.cache_buster)
-        df_master_raw = load_sheet_tab(
-            sheet_url.strip(), TAB_MASTER, st.session_state.cache_buster
-        )
-        try:
-            df_atp_raw = load_sheet_tab(
-                sheet_url.strip(), TAB_ATP, st.session_state.cache_buster
-            )
-        except Exception as atp_err:
-            st.warning(f"Tab '{TAB_ATP}' belum dapat dimuat: {atp_err}")
-            df_atp_raw = pd.DataFrame()
-except Exception as e:
-    st.error(f"Gagal mengambil data dari Google Sheets: {e}")
-    st.stop()
+# Filter bar ringkas (2 baris kompak)
+f1, f2, f3 = st.columns([1.4, 1.6, 2.0])
+sel_region = f1.selectbox("Region", ["Semua Region"] + all_regions, label_visibility="collapsed")
+sel_validator = f2.selectbox("Validator", ["Semua Validator"] + all_validators, label_visibility="collapsed")
+keyword = f3.text_input(
+    "Cari System Key / SMP ID / Site",
+    placeholder="Cari System Key, SMP ID, atau Site ID...",
+    label_visibility="collapsed",
+)
 
+d1, d2, d3, d4 = st.columns([2.2, 0.8, 0.8, 0.8])
+picked_dates = d1.date_input(
+    "Rentang Tanggal",
+    value=st.session_state.date_range,
+    label_visibility="collapsed",
+)
+if isinstance(picked_dates, tuple) and len(picked_dates) == 2:
+    st.session_state.date_range = picked_dates
 
-# ==============================================================================
-# PEMROSESAN DATA 3 TAB
-# ==============================================================================
-if df_log_raw.empty:
-    df_sa_all = pd.DataFrame()
-else:
-    required_log_cols = [
-        "Timestamp",
-        "Email_Validator",
-        "Site_ID",
-        "Item_Validasi",
-        "Status_Validasi",
-    ]
-    missing_log = [c for c in required_log_cols if c not in df_log_raw.columns]
-    if missing_log:
-        st.error(f"Kolom wajib tidak ditemukan di '{TAB_LOG}': {', '.join(missing_log)}")
-        st.stop()
+if d2.button("7H", use_container_width=True):
+    st.session_state.date_range = (today - timedelta(days=7), today)
+    st.rerun()
+if d3.button("30H", use_container_width=True):
+    st.session_state.date_range = (today - timedelta(days=30), today)
+    st.rerun()
+if d4.button("Semua", use_container_width=True):
+    st.session_state.date_range = (date(2024, 1, 1), today)
+    st.rerun()
 
-    item_lower = df_log_raw["Item_Validasi"].astype(str).str.strip().str.lower()
-    df_sa_all = df_log_raw[
-        item_lower.str.contains("tower|ground", regex=True, na=False)
-    ].copy()
-    df_sa_all["Item_Kategori"] = df_sa_all["Item_Validasi"].apply(normalize_sa_item)
-    df_sa_all["_activity_date"] = extract_activity_date(df_sa_all)
-    df_sa_all["_ts"] = pd.to_datetime(df_sa_all["Timestamp"], errors="coerce")
+start_d, end_d = (
+    st.session_state.date_range
+    if isinstance(st.session_state.date_range, tuple) and len(st.session_state.date_range) == 2
+    else (None, None)
+)
 
-if df_master_raw.empty:
-    df_master_clean = pd.DataFrame()
-else:
-    df_master_clean = df_master_raw.copy()
-    df_master_clean["Final_Status_Group"] = (
-        df_master_clean["Final_Status"].apply(categorize_final_status)
-        if "Final_Status" in df_master_clean.columns
-        else "KOLOM TIDAK DITEMUKAN"
-    )
-    df_master_clean["Audit_Verdict_Group"] = (
-        df_master_clean["Audit_Verdict"].apply(categorize_audit_verdict)
-        if "Audit_Verdict" in df_master_clean.columns
-        else "KOLOM TIDAK DITEMUKAN"
-    )
+# Terapkan filter ke 3 tab data
+df_log = apply_global_filters(df_log_raw, sel_region, sel_validator, keyword, start_d, end_d)
+df_master = apply_global_filters(df_master_raw, sel_region, sel_validator, keyword, start_d, end_d)
+df_atp = apply_global_filters(df_atp_raw, sel_region, sel_validator, keyword, start_d, end_d)
 
-if df_atp_raw.empty:
-    df_atp_clean = pd.DataFrame()
-else:
-    df_atp_clean = df_atp_raw.copy()
-    df_atp_clean["_event_date"] = extract_atp_event_date(df_atp_clean)
-    df_atp_clean["Event_Type_Clean"] = (
-        df_atp_clean["Event_Type"].astype(str).str.strip().str.upper()
-        if "Event_Type" in df_atp_clean.columns
-        else "UNKNOWN"
-    )
-
-
-# ==============================================================================
-# FILTER & PENCARIAN + KALENDER
-# ==============================================================================
-st.subheader("Filter & Pencarian")
-col_f1, col_f2, col_f3 = st.columns([2, 2, 1.3])
-
-with col_f1:
-    validator_list = (
-        sorted(
-            [
-                v
-                for v in df_sa_all["Email_Validator"]
-                .dropna()
-                .astype(str)
-                .str.strip()
-                .unique()
-                if v
-            ]
-        )
-        if not df_sa_all.empty
-        else []
-    )
-    selected_validators = st.multiselect(
-        "Pilih / Cari Validator:",
-        options=validator_list,
-        placeholder="Semua Validator...",
-    )
-
-with col_f2:
-    search_query = st.text_input(
-        "Cari System Key atau SMP ID:",
-        placeholder="Ketik System Key atau SMP ID...",
-    ).strip().lower()
-
-with col_f3:
-    selected_items = st.multiselect(
-        "Item Validasi:",
-        options=["SA Tower", "SA Ground"],
-        default=["SA Tower", "SA Ground"],
-    )
-
-valid_dates = []
-if not df_sa_all.empty and "_activity_date" in df_sa_all.columns:
-    valid_dates.extend(df_sa_all["_activity_date"].dropna().dt.date.tolist())
-if not df_atp_clean.empty and "_event_date" in df_atp_clean.columns:
-    valid_dates.extend(df_atp_clean["_event_date"].dropna().dt.date.tolist())
-
-date_range_selected = None
-if valid_dates:
-    min_d, max_d = min(valid_dates), max(valid_dates)
-    if "date_range" not in st.session_state:
-        st.session_state["date_range"] = (min_d, max_d)
-
-    c_cal, c_b1, c_b2, c_b3 = st.columns(
-        [2.4, 0.8, 0.8, 0.8], vertical_alignment="bottom"
-    )
-    with c_cal:
-        picked = st.date_input(
-            "Rentang Tanggal (Kalender):",
-            value=st.session_state["date_range"],
-            min_value=min_d,
-            max_value=max_d,
-            format="DD/MM/YYYY",
-        )
-        if isinstance(picked, (list, tuple)) and len(picked) == 2:
-            date_range_selected = (picked[0], picked[1])
-            st.session_state["date_range"] = date_range_selected
-        elif isinstance(picked, (list, tuple)) and len(picked) == 1:
-            date_range_selected = (picked[0], picked[0])
-        else:
-            date_range_selected = (picked, picked)
-
-    with c_b1:
-        if st.button("7 Hari", use_container_width=True):
-            st.session_state["date_range"] = (max(min_d, max_d - timedelta(days=6)), max_d)
-            st.rerun()
-
-    with c_b2:
-        if st.button("30 Hari", use_container_width=True):
-            st.session_state["date_range"] = (max(min_d, max_d - timedelta(days=29)), max_d)
-            st.rerun()
-
-    with c_b3:
-        if st.button("Semua", use_container_width=True):
-            st.session_state["date_range"] = (min_d, max_d)
-            st.rerun()
-
-
-# ==============================================================================
-# TERAPKAN FILTER KE 3 DATAFRAME
-# ==============================================================================
-df_sa_filtered = df_sa_all.copy()
-if not df_sa_filtered.empty:
-    if date_range_selected:
-        s_dt, e_dt = pd.Timestamp(date_range_selected[0]), pd.Timestamp(
-            date_range_selected[1]
-        )
-        df_sa_filtered = df_sa_filtered[
-            df_sa_filtered["_activity_date"].notna()
-            & (df_sa_filtered["_activity_date"] >= s_dt)
-            & (df_sa_filtered["_activity_date"] <= e_dt)
-        ]
-    if selected_validators:
-        df_sa_filtered = df_sa_filtered[
-            df_sa_filtered["Email_Validator"]
-            .astype(str)
-            .str.strip()
-            .isin(selected_validators)
-        ]
-    if selected_items:
-        df_sa_filtered = df_sa_filtered[
-            df_sa_filtered["Item_Kategori"].isin(selected_items)
-        ]
-    if search_query:
-        s_key = (
-            df_sa_filtered["System_Key"].astype(str).str.lower()
-            if "System_Key" in df_sa_filtered.columns
-            else pd.Series("", index=df_sa_filtered.index)
-        )
-        smp = (
-            df_sa_filtered["SMP_ID"].astype(str).str.lower()
-            if "SMP_ID" in df_sa_filtered.columns
-            else pd.Series("", index=df_sa_filtered.index)
-        )
-        df_sa_filtered = df_sa_filtered[
-            s_key.str.contains(search_query, na=False)
-            | smp.str.contains(search_query, na=False)
-        ]
-
-    df_log_view = (
-        df_sa_filtered.dropna(subset=["_ts"])
-        .sort_values("_ts", ascending=True)
-        .drop_duplicates(
-            subset=["Email_Validator", "Site_ID", "Item_Kategori"], keep="last"
-        )
-        .sort_values("_ts", ascending=False)
-        .drop(columns=["_ts", "_activity_date"], errors="ignore")
-    )
-else:
-    df_log_view = pd.DataFrame()
-
-df_master_view = df_master_clean.copy()
-if not df_master_view.empty:
-    if search_query:
-        m_skey = (
-            df_master_view["System_Key"].astype(str).str.lower()
-            if "System_Key" in df_master_view.columns
-            else pd.Series("", index=df_master_view.index)
-        )
-        m_smp = (
-            df_master_view["SMP_ID"].astype(str).str.lower()
-            if "SMP_ID" in df_master_view.columns
-            else pd.Series("", index=df_master_view.index)
-        )
-        df_master_view = df_master_view[
-            m_skey.str.contains(search_query, na=False)
-            | m_smp.str.contains(search_query, na=False)
-        ]
-    elif selected_validators and not df_log_view.empty:
-        related_keys = (
-            set(df_log_view["System_Key"].astype(str).str.strip())
-            if "System_Key" in df_log_view.columns
-            else set()
-        )
-        related_smps = (
-            set(df_log_view["SMP_ID"].astype(str).str.strip())
-            if "SMP_ID" in df_log_view.columns
-            else set()
-        )
-        cond_key = (
-            df_master_view["System_Key"].astype(str).str.strip().isin(related_keys)
-            if "System_Key" in df_master_view.columns
-            else False
-        )
-        cond_smp = (
-            df_master_view["SMP_ID"].astype(str).str.strip().isin(related_smps)
-            if "SMP_ID" in df_master_view.columns
-            else False
-        )
-        df_master_view = df_master_view[cond_key | cond_smp]
-
-df_atp_view = df_atp_clean.copy()
-if not df_atp_view.empty:
-    if date_range_selected:
-        s_dt, e_dt = pd.Timestamp(date_range_selected[0]), pd.Timestamp(
-            date_range_selected[1]
-        )
-        df_atp_view = df_atp_view[
-            df_atp_view["_event_date"].notna()
-            & (df_atp_view["_event_date"] >= s_dt)
-            & (df_atp_view["_event_date"] <= e_dt)
-        ]
-    if search_query:
-        a_skey = (
-            df_atp_view["System_Key"].astype(str).str.lower()
-            if "System_Key" in df_atp_view.columns
-            else pd.Series("", index=df_atp_view.index)
-        )
-        a_smp = (
-            df_atp_view["SMP_ID"].astype(str).str.lower()
-            if "SMP_ID" in df_atp_view.columns
-            else pd.Series("", index=df_atp_view.index)
-        )
-        df_atp_view = df_atp_view[
-            a_skey.str.contains(search_query, na=False)
-            | a_smp.str.contains(search_query, na=False)
-        ]
-
-
-# ==============================================================================
-# TOMBOL PILIHAN TAB (GRAFIK BAR & TABEL NYATU PER SHEET)
-# ==============================================================================
-st.divider()
-
-if "active_tab" not in st.session_state:
-    st.session_state["active_tab"] = "log"
-
-sw1, sw2, sw3, sw4 = st.columns([1.3, 1.3, 1.3, 1.0], vertical_alignment="center")
-
-with sw1:
-    if st.button(
-        f"Log Aktivitas ({len(df_log_view)})",
-        type="primary" if st.session_state["active_tab"] == "log" else "secondary",
-        use_container_width=True,
-    ):
-        st.session_state["active_tab"] = "log"
+# Switcher Tab utama
+t1, t2, t3 = st.columns(3)
+tabs_meta = [
+    ("log", f"Log Aktivitas ({len(df_log)})", t1),
+    ("master", f"Master Validasi ({len(df_master)})", t2),
+    ("atp", f"Riwayat ATP ({len(df_atp)})", t3),
+]
+for key, label, col_btn in tabs_meta:
+    btn_type = "primary" if st.session_state.active_tab == key else "secondary"
+    if col_btn.button(label, key=f"tab_btn_{key}", type=btn_type, use_container_width=True):
+        st.session_state.active_tab = key
         st.rerun()
 
-with sw2:
-    if st.button(
-        f"Master Validasi ({len(df_master_view)})",
-        type="primary" if st.session_state["active_tab"] == "master" else "secondary",
-        use_container_width=True,
-    ):
-        st.session_state["active_tab"] = "master"
-        st.rerun()
+active = st.session_state.active_tab
 
-with sw3:
-    if st.button(
-        f"Riwayat ATP ({len(df_atp_view)})",
-        type="primary" if st.session_state["active_tab"] == "atp" else "secondary",
-        use_container_width=True,
-    ):
-        st.session_state["active_tab"] = "atp"
-        st.rerun()
+# ==============================================================================
+# KONTEN PER TAB
+# ==============================================================================
+if active == "log":
+    total_rec = len(df_log)
+    unique_sites = int(get_col(df_log, ["Site_ID", "site_id"], "").replace("", pd.NA).dropna().nunique())
+    status_s = get_col(df_log, ["Status_Validasi", "Status"], "").astype(str).str.upper()
+    approved_cnt = int((status_s == "APPROVED").sum())
+    rejected_cnt = int((status_s == "REJECTED").sum())
+    app_pct = round((approved_cnt / total_rec) * 100) if total_rec else 0
 
-with sw4:
-    limit_rows = st.selectbox(
-        "Baris:",
-        options=[10, 15, 25, 50],
-        index=1,
-        label_visibility="collapsed",
+    render_kpi_cards(
+        [
+            {"label": "Total Record", "value": f"{total_rec:,}", "sub": f"{unique_sites} site unik terfilter", "chip": "LOG"},
+            {
+                "label": "Approval Rate",
+                "value": f"{app_pct}%",
+                "sub": f"{approved_cnt} APPROVED dari {total_rec} log",
+                "chip": f"{approved_cnt} OK",
+                "pct": app_pct,
+            },
+            {
+                "label": "Rejected / Revisi",
+                "value": f"{rejected_cnt:,}",
+                "sub": "Perlu tindak lanjut revisi",
+                "chip": "PERHATIAN" if rejected_cnt > 0 else "AMAN",
+                "alert": rejected_cnt > 0,
+            },
+            {
+                "label": "Site Unik",
+                "value": f"{unique_sites:,}",
+                "sub": "Cakupan site pada periode aktif",
+                "chip": "SCOPE",
+            },
+        ]
     )
 
-# --- 1. TAB LOG AKTIVITAS (Log_Daily_Activity) ---
-if st.session_state["active_tab"] == "log":
-    st.subheader(f"Log Aktivitas Terbaru ({TAB_LOG})")
+    ch1, ch2 = st.columns(2)
+    with ch1:
+        st_counts = status_s[status_s != ""].value_counts()
+        s_labels = list(st_counts.index)
+        s_vals = [int(v) for v in st_counts.values]
+        s_cols = [
+            "#16a34a" if "APPROV" in k or "OK" in k else "#dc2626" if "REJECT" in k or "REV" in k else "#0284c7"
+            for k in s_labels
+        ]
+        render_horizontal_bar("Status Validasi Log", "Distribusi status pada Log_Daily_Activity", s_labels, s_vals, s_cols)
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Total Record Terbaru", len(df_log_view))
-    m2.metric(
-        "Total Site Unik",
-        df_log_view["Site_ID"].nunique() if not df_log_view.empty else 0,
-    )
-    m3.metric(
-        "SA Tower",
-        int((df_log_view["Item_Kategori"] == "SA Tower").sum())
-        if not df_log_view.empty
-        else 0,
-    )
-    m4.metric(
-        "SA Ground",
-        int((df_log_view["Item_Kategori"] == "SA Ground").sum())
-        if not df_log_view.empty
-        else 0,
-    )
+    with ch2:
+        item_s = get_col(df_log, ["Item_Kategori", "Item_Validasi", "Kategori"], "").astype(str)
+        it_counts = item_s[item_s.str.strip() != ""].value_counts().head(6)
+        i_labels = list(it_counts.index)
+        i_vals = [int(v) for v in it_counts.values]
+        i_cols = ["#0b3b6e", "#0284c7", "#0d9488", "#4f46e5", "#d97706", "#64748b"][: len(i_labels)]
+        render_horizontal_bar("Distribusi Item Validasi", "Top item/kategori pada log terpilih", i_labels, i_vals, i_cols)
 
-    c_g1, c_g2 = st.columns(2)
-    with c_g1:
-        st.caption(f"Log per Status Validasi ({TAB_LOG})")
-        if not df_log_view.empty and "Status_Validasi" in df_log_view.columns:
-            s_cnt = df_log_view["Status_Validasi"].value_counts().reset_index()
-            s_cnt.columns = ["Status", "Jumlah"]
-            fig_log_1 = px.bar(
-                s_cnt,
-                x="Jumlah",
-                y="Status",
-                orientation="h",
-                color="Status",
-                color_discrete_sequence=[
-                    "#005A9C",
-                    "#1B365D",
-                    "#16a34a",
-                    "#dc2626",
-                    "#f59e0b",
-                ],
-            )
-            fig_log_1.update_layout(
-                height=190,
-                showlegend=False,
-                margin=dict(l=5, r=10, t=5, b=5),
-                plot_bgcolor="white",
-            )
-            st.plotly_chart(
-                fig_log_1,
-                use_container_width=True,
-                config={"staticPlot": True, "displayModeBar": False},
-            )
-        else:
-            st.info("Belum ada data status validasi.")
+    render_compact_table_and_modal(df_log, "log", "Log_Daily_Activity")
 
-    with c_g2:
-        st.caption(f"Log per Item Validasi ({TAB_LOG})")
-        if not df_log_view.empty and "Item_Kategori" in df_log_view.columns:
-            i_cnt = df_log_view["Item_Kategori"].value_counts().reset_index()
-            i_cnt.columns = ["Item", "Jumlah"]
-            fig_log_2 = px.bar(
-                i_cnt,
-                x="Item",
-                y="Jumlah",
-                color="Item",
-                color_discrete_sequence=["#1B365D", "#1E73BE", "#005A9C"],
-            )
-            fig_log_2.update_layout(
-                height=190,
-                showlegend=False,
-                margin=dict(l=5, r=10, t=5, b=5),
-                plot_bgcolor="white",
-            )
-            st.plotly_chart(
-                fig_log_2,
-                use_container_width=True,
-                config={"staticPlot": True, "displayModeBar": False},
-            )
-        else:
-            st.info("Belum ada data item validasi.")
+elif active == "master":
+    total_m = len(df_master)
+    m_status = get_col(df_master, ["Status_Validasi", "Audit_Verdict"], "").astype(str)
+    compliant_cnt = int(m_status.str.upper().str.contains("COMPLIANT|APPROVED|OK").sum())
+    violation_cnt = int(m_status.str.upper().str.contains("VIOLATION|BYPASS|REJECT").sum())
+    rej_num = pd.to_numeric(get_col(df_master, ["Reject_Count", "Reject"], 0), errors="coerce").fillna(0)
+    repeat_rej_cnt = int((rej_num >= 1).sum())
+    comp_pct = round((compliant_cnt / total_m) * 100) if total_m else 0
 
-    render_row_clickable_badge_table(
-        df_log_view,
-        columns=[
-            "Log_ID",
-            "Timestamp",
-            "Tgl",
-            "Email_Validator",
-            "Region",
-            "System_Key",
-            "SMP_ID",
-            "Site_ID",
-            "Item_Kategori",
-            "Item_Validasi",
-            "Status_Validasi",
-            "Catatan_Revisi",
-        ],
-        badge_cols={"Item_Kategori", "Status_Validasi"},
-        max_rows=limit_rows,
-        component_key="tbl_log",
+    render_kpi_cards(
+        [
+            {"label": "Master Site", "value": f"{total_m:,}", "sub": "Total site pada Master_Validasi_Site", "chip": "MASTER"},
+            {
+                "label": "Compliant QC",
+                "value": f"{comp_pct}%",
+                "sub": f"{compliant_cnt} dari {total_m} site compliant",
+                "chip": f"{compliant_cnt} OK",
+                "pct": comp_pct,
+            },
+            {
+                "label": "Pelanggaran / Bypass",
+                "value": f"{violation_cnt:,}",
+                "sub": "Prioritas audit & klarifikasi",
+                "chip": "KRITIS" if violation_cnt > 0 else "AMAN",
+                "alert": violation_cnt > 0,
+            },
+            {
+                "label": "Repeat Reject (≥1x)",
+                "value": f"{repeat_rej_cnt:,}",
+                "sub": "Site mengalami reject berulang",
+                "chip": "WATCHLIST",
+                "alert": repeat_rej_cnt > 0,
+            },
+        ]
     )
 
-# --- 2. TAB MASTER VALIDASI (Master_Validasi_Site) ---
-elif st.session_state["active_tab"] == "master":
-    st.subheader(f"Status Validasi Site & Audit Verdict ({TAB_MASTER})")
+    ch1, ch2 = st.columns(2)
+    with ch1:
+        vc = m_status[m_status.str.strip() != ""].value_counts().head(6)
+        v_labels = list(vc.index)
+        v_vals = [int(v) for v in vc.values]
+        v_cols = [
+            "#16a34a" if any(t in k.upper() for t in ["COMPLIANT", "OK", "APPROV"])
+            else "#dc2626" if any(t in k.upper() for t in ["VIOLATION", "BYPASS", "REJECT"])
+            else "#d97706"
+            for k in v_labels
+        ]
+        render_horizontal_bar("Ringkasan Validasi Site", "Sebaran status validasi master", v_labels, v_vals, v_cols)
 
-    fs_counts = (
-        df_master_view["Final_Status_Group"].value_counts()
-        if not df_master_view.empty
-        else pd.Series(dtype=int)
-    )
-    av_counts = (
-        df_master_view["Audit_Verdict_Group"].value_counts()
-        if not df_master_view.empty
-        else pd.Series(dtype=int)
-    )
+    with ch2:
+        atp_s = get_col(df_master, ["Status_ATP", "ATP_Status"], "").astype(str)
+        ac = atp_s[atp_s.str.strip() != ""].value_counts().head(6)
+        a_labels = list(ac.index)
+        a_vals = [int(v) for v in ac.values]
+        a_cols = [
+            "#16a34a" if "APPROV" in k.upper()
+            else "#dc2626" if "REJECT" in k.upper()
+            else "#2563eb"
+            for k in a_labels
+        ]
+        render_horizontal_bar("Sebaran Status ATP", "Posisi tahap ATP per site", a_labels, a_vals, a_cols)
 
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("READY TO SUBMIT ATP", int(fs_counts.get("READY TO SUBMIT ATP", 0)))
-    k2.metric("HOLD - NEED REVISION", int(fs_counts.get("HOLD - NEED REVISION", 0)))
-    k3.metric("COMPLIANT", int(av_counts.get("COMPLIANT", 0)))
-    k4.metric("LEGACY / PRE-QC", int(av_counts.get("LEGACY / PRE-QC GATE", 0)))
+    render_compact_table_and_modal(df_master, "master", "Master_Validasi_Site")
 
-    c_m1, c_m2 = st.columns(2)
-    with c_m1:
-        st.caption(f"Site per Final Status ({TAB_MASTER})")
-        if not df_master_view.empty and "Final_Status_Group" in df_master_view.columns:
-            fs_df = fs_counts.reset_index()
-            fs_df.columns = ["Final_Status", "Jumlah"]
-            fig_m1 = px.bar(
-                fs_df,
-                x="Jumlah",
-                y="Final_Status",
-                orientation="h",
-                color="Final_Status",
-                color_discrete_sequence=["#16a34a", "#dc2626", "#f59e0b", "#005A9C"],
-            )
-            fig_m1.update_layout(
-                height=190,
-                showlegend=False,
-                margin=dict(l=5, r=10, t=5, b=5),
-                plot_bgcolor="white",
-            )
-            st.plotly_chart(
-                fig_m1,
-                use_container_width=True,
-                config={"staticPlot": True, "displayModeBar": False},
-            )
-        else:
-            st.info("Belum ada data Final Status.")
-
-    with c_m2:
-        st.caption(f"Site per Audit Verdict ({TAB_MASTER})")
-        if not df_master_view.empty and "Audit_Verdict_Group" in df_master_view.columns:
-            av_df = av_counts.reset_index()
-            av_df.columns = ["Audit_Verdict", "Jumlah"]
-            fig_m2 = px.bar(
-                av_df,
-                x="Jumlah",
-                y="Audit_Verdict",
-                orientation="h",
-                color="Audit_Verdict",
-                color_discrete_sequence=["#16a34a", "#dc2626", "#64748b", "#005A9C"],
-            )
-            fig_m2.update_layout(
-                height=190,
-                showlegend=False,
-                margin=dict(l=5, r=10, t=5, b=5),
-                plot_bgcolor="white",
-            )
-            st.plotly_chart(
-                fig_m2,
-                use_container_width=True,
-                config={"staticPlot": True, "displayModeBar": False},
-            )
-        else:
-            st.info("Belum ada data Audit Verdict.")
-
-    cf1, cf2 = st.columns(2)
-    with cf1:
-        filter_fs = st.multiselect(
-            "Filter Final Status:",
-            options=["HOLD - NEED REVISION", "INCOMPLETE", "READY TO SUBMIT ATP"],
-            placeholder="Semua kategori Final Status...",
-        )
-    with cf2:
-        filter_av = st.multiselect(
-            "Filter Audit Verdict:",
-            options=["COMPLIANT", "LEGACY / PRE-QC GATE", "Not Submitted Yet"],
-            placeholder="Semua kategori Audit Verdict...",
-        )
-
-    df_master_table = df_master_view.copy()
-    if not df_master_table.empty:
-        if filter_fs:
-            df_master_table = df_master_table[
-                df_master_table["Final_Status_Group"].isin(filter_fs)
-            ]
-        if filter_av:
-            df_master_table = df_master_table[
-                df_master_table["Audit_Verdict_Group"].isin(filter_av)
-            ]
-
-    render_row_clickable_badge_table(
-        df_master_table,
-        columns=[
-            "Region",
-            "Project_Phase",
-            "System_Key",
-            "SMP_ID",
-            "Site_ID",
-            "Site_Name",
-            "01_Review_SA_Ground",
-            "02_Review_SA_Tower",
-            "Final_Status_Group",
-            "Final_Status",
-            "Last_Validator_Email",
-            "Audit_Verdict_Group",
-        ],
-        badge_cols={
-            "01_Review_SA_Ground",
-            "02_Review_SA_Tower",
-            "Final_Status_Group",
-            "Final_Status",
-            "Audit_Verdict_Group",
-        },
-        max_rows=limit_rows,
-        component_key="tbl_master",
-    )
-
-# --- 3. TAB RIWAYAT ATP (Log_ATP_History) ---
 else:
-    st.subheader(f"Riwayat ATP ({TAB_ATP})")
+    total_a = len(df_atp)
+    ev_s = get_col(df_atp, ["Event_Type", "Status_ATP"], "").astype(str).str.upper()
+    sub_cnt = int(ev_s.str.contains("SUBMIT").sum())
+    app_atp_cnt = int(ev_s.str.contains("APPROV").sum())
+    rej_atp_cnt = int(ev_s.str.contains("REJECT").sum())
+    rate_atp = round((app_atp_cnt / total_a) * 100) if total_a else 0
 
-    atp_counts = (
-        df_atp_view["Event_Type_Clean"].value_counts()
-        if not df_atp_view.empty
-        else pd.Series(dtype=int)
-    )
-    a1, a2, a3 = st.columns(3)
-    a1.metric("Total Event ATP", len(df_atp_view))
-    a2.metric("Approved", int(atp_counts.get("APPROVED", 0)))
-    a3.metric("Lainnya", int(len(df_atp_view) - atp_counts.get("APPROVED", 0)))
-
-    c_a1, c_a2 = st.columns(2)
-    with c_a1:
-        st.caption(f"Event per Jenis Event ({TAB_ATP})")
-        if not df_atp_view.empty and "Event_Type_Clean" in df_atp_view.columns:
-            ev_df = atp_counts.reset_index()
-            ev_df.columns = ["Event_Type", "Jumlah"]
-            fig_a1 = px.bar(
-                ev_df,
-                x="Event_Type",
-                y="Jumlah",
-                color="Event_Type",
-                color_discrete_sequence=["#16a34a", "#005A9C", "#dc2626", "#f59e0b"],
-            )
-            fig_a1.update_layout(
-                height=190,
-                showlegend=False,
-                margin=dict(l=5, r=10, t=5, b=5),
-                plot_bgcolor="white",
-            )
-            st.plotly_chart(
-                fig_a1,
-                use_container_width=True,
-                config={"staticPlot": True, "displayModeBar": False},
-            )
-        else:
-            st.info("Belum ada data Event Type ATP.")
-
-    with c_a2:
-        st.caption(f"Event per Status ATP ({TAB_ATP})")
-        if not df_atp_view.empty and "Status_ATP" in df_atp_view.columns:
-            st_df = df_atp_view["Status_ATP"].value_counts().reset_index()
-            st_df.columns = ["Status_ATP", "Jumlah"]
-            fig_a2 = px.bar(
-                st_df,
-                x="Jumlah",
-                y="Status_ATP",
-                orientation="h",
-                color="Status_ATP",
-                color_discrete_sequence=["#005A9C", "#1B365D", "#16a34a", "#dc2626"],
-            )
-            fig_a2.update_layout(
-                height=190,
-                showlegend=False,
-                margin=dict(l=5, r=10, t=5, b=5),
-                plot_bgcolor="white",
-            )
-            st.plotly_chart(
-                fig_a2,
-                use_container_width=True,
-                config={"staticPlot": True, "displayModeBar": False},
-            )
-        else:
-            st.info("Belum ada data Status ATP.")
-
-    render_row_clickable_badge_table(
-        df_atp_view,
-        columns=[
-            "Timestamp",
-            "System_Key",
-            "SMP_ID",
-            "Site_ID",
-            "Actual_Submit_Nokia",
-            "Actual_Approved_Nokia",
-            "Status_ATP",
-            "Event_Type",
-        ],
-        badge_cols={"Status_ATP", "Event_Type"},
-        max_rows=limit_rows,
-        component_key="tbl_atp",
+    render_kpi_cards(
+        [
+            {"label": "Total Event ATP", "value": f"{total_a:,}", "sub": "Riwayat aktivitas Log_ATP_History", "chip": "ATP"},
+            {"label": "Submit ATP", "value": f"{sub_cnt:,}", "sub": "Pengajuan dokumen/event ATP", "chip": "SUBMIT"},
+            {
+                "label": "ATP Approved",
+                "value": f"{app_atp_cnt:,}",
+                "sub": f"{rate_atp}% dari total event terfilter",
+                "chip": f"{rate_atp}%",
+                "pct": rate_atp,
+            },
+            {
+                "label": "ATP Reject",
+                "value": f"{rej_atp_cnt:,}",
+                "sub": "Butuh perbaikan submit ulang",
+                "chip": "REVISI" if rej_atp_cnt > 0 else "BERSIH",
+                "alert": rej_atp_cnt > 0,
+            },
+        ]
     )
 
+    ch1, ch2 = st.columns(2)
+    with ch1:
+        ec = ev_s[ev_s != ""].value_counts().head(6)
+        e_labels = list(ec.index)
+        e_vals = [int(v) for v in ec.values]
+        e_cols = [
+            "#16a34a" if "APPROV" in k else "#dc2626" if "REJECT" in k else "#2563eb"
+            for k in e_labels
+        ]
+        render_horizontal_bar("Event ATP Terbanyak", "Komposisi event pada riwayat ATP", e_labels, e_vals, e_cols)
 
-# ==============================================================================
-# TRIGGER POP-UP MODAL SAAT BARIS DI TABEL DIKLIK
-# ==============================================================================
-open_modal_payload = st.session_state.pop("_open_site_modal", None)
-if isinstance(open_modal_payload, dict):
-    show_site_detail_modal(
-        open_modal_payload, df_master_clean, df_sa_all, df_atp_clean
-    )
+    with ch2:
+        pic_s = get_col(df_atp, ["PIC_Validator", "Email_Validator"], "").astype(str)
+        pc = pic_s[pic_s.str.strip() != ""].value_counts().head(6)
+        p_labels = list(pc.index)
+        p_vals = [int(v) for v in pc.values]
+        p_cols = ["#0b3b6e"] * len(p_labels)
+        render_horizontal_bar("Aktivitas per PIC", "Top PIC pada Log_ATP_History", p_labels, p_vals, p_cols)
+
+    render_compact_table_and_modal(df_atp, "atp", "Log_ATP_History")
