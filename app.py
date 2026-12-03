@@ -14,7 +14,7 @@ import streamlit.components.v1 as components
 # ==============================================================================
 st.set_page_config(
     page_title="Dashboard PIC Pusat | NSN - IOH",
-    page_icon="📊",
+    page_icon="",
     layout="wide",
     initial_sidebar_state="collapsed",
 )
@@ -252,6 +252,33 @@ div.stButton > button {
     font-weight: 600;
     padding-top: 0.32rem;
     padding-bottom: 0.32rem;
+}
+.block-container {
+    padding-top: 2.8rem !important;
+    padding-bottom: 2.0rem !important;
+    max-width: 98% !important;
+}
+
+.nsn-hero {
+    background: linear-gradient(120deg, #0b3b6e 0%, #125699 65%, #196ec2 100%);
+    color: #ffffff;
+    padding: 16px 20px;
+    border-radius: 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-top: 4px;
+    margin-bottom: 10px;
+    box-shadow: 0 4px 14px rgba(11, 59, 110, 0.14);
+}
+
+.nsn-hero-title {
+    font-size: 1.12rem;
+    font-weight: 800;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    margin: 0;
 }
 </style>
 """
