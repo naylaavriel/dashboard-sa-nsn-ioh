@@ -1430,7 +1430,7 @@ with sw4:
         label_visibility="collapsed",
     )
 
-# --- 1. TAB LOG AKTIVITAS (Log_Daily_Activity) ---
+# --- 1. TAB LOG AKTIVITAS ---
 if st.session_state["active_tab"] == "log":
     total_log = len(df_log_view)
     unik_site = int(df_log_view["Site_ID"].nunique()) if not df_log_view.empty else 0
@@ -1681,7 +1681,7 @@ else:
     with c_a1:
         render_clean_bar(
             f"Event per Jenis Event ({TAB_ATP})",
-            "Distribusi Event_Type pada riwayat ATP",
+            "Distribusi pada riwayat ATP",
             df_atp_view,
             "Event_Type_Clean",
             horizontal=False,
@@ -1690,7 +1690,7 @@ else:
     with c_a2:
         render_clean_bar(
             f"Event per Status ATP ({TAB_ATP})",
-            "Sebaran Status_ATP pada event terpilih",
+            "Sebaran pada event terpilih",
             df_atp_view,
             "Status_ATP",
             horizontal=True,
